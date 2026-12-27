@@ -10,6 +10,8 @@ dotnet publish src/DevTray -p:PublishProfile=portable   # dist/DevTray.exe (다�
 dotnet run --project tests/DevTray.Tests           # 테스트
 ```
 
+`v0.1.0` 같은 태그를 올리면 GitHub Actions가 exe를 빌드해 Releases에 올립니다. 설명은 `release/notes.md`에서 가져옵니다.
+
 - `src/DevTray.Core`: 서버 실행과 로그, 포트 조회, 프로세스 종료, PATH 진단, 저장과 백업
 - `src/DevTray`: 화면과 트레이 메뉴
 - `tests/DevTray.Tests`: 외부 패키지가 없는 콘솔 테스트. 실제 환경 변수는 건드리지 않습니다.

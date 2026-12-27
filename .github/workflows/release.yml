@@ -1,0 +1,47 @@
+# v0.1.0 같은 태그를 올리면 exe를 빌드해 Releases에 올린다.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          dotnet publish src/DevTray -p:PublishProfile=portable -p:Version=$version
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Third-party notices
+        shell: pwsh
+        run: |
+          $mit = Get-Content release/MIT.txt -Raw
+          $packages = "$env:USERPROFILE/.nuget/packages"
+          $out = @("DevTray.exe includes the following software.`n",
+            "== SSH.NET`nCopyright (c) Renci 2010-2026`n`n$mit")
+          foreach ($p in @(
+              @('BouncyCastle.Cryptography', 'LICENSE.md'),
+              @('Microsoft.NETCore.App.Runtime.win-x64', 'LICENSE.TXT'),
+              @('Microsoft.NETCore.App.Runtime.win-x64', 'THIRD-PARTY-NOTICES.TXT'),
+              @('Microsoft.WindowsDesktop.App.Runtime.win-x64', 'LICENSE'))) {
+            $file = Get-ChildItem "$packages/$($p[0].ToLower())/*/$($p[1])" | Select-Object -Last 1
+            if (-not $file) { throw "$($p[0]) $($p[1]) not found" }
+            $out += "== $($p[0]) ($($p[1]))`n" + (Get-Content $file -Raw)
+          }
+          $out += "== Microsoft.Extensions.* `nCopyright (c) .NET Foundation and Contributors`n`n$mit"
+          $out -join "`n`n" | Set-Content dist/THIRD-PARTY-NOTICES.txt -Encoding utf8
+      - name: Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME dist/DevTray.exe dist/THIRD-PARTY-NOTICES.txt --verify-tag --title "DevTray $env:GITHUB_REF_NAME" --notes-file release/notes.md
+          exit $LASTEXITCODE
