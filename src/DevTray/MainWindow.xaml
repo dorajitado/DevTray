@@ -1,0 +1,527 @@
+<Window x:Class="DevTray.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="DevTray" Width="960" Height="660" MinWidth="780" MinHeight="480" WindowStartupLocation="CenterScreen">
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="150" /><ColumnDefinition /></Grid.ColumnDefinitions>
+    <ListBox x:Name="Nav" Margin="8" BorderThickness="0" Background="Transparent" SelectionChanged="OnNav" AutomationProperties.Name="메뉴">
+      <ListBoxItem Content="서버" /><ListBoxItem Content="포트" /><ListBoxItem Content="GPU" /><ListBoxItem Content="환경 변수" /><ListBoxItem Content="백업" /><ListBoxItem Content="설정" />
+    </ListBox>
+    <Border Grid.Column="1" BorderThickness="1,0,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" Padding="20,16">
+      <Grid>
+        <DockPanel x:Name="ServersPage" Visibility="Collapsed">
+          <DockPanel DockPanel.Dock="Top" Style="{StaticResource Header}">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding NotEditing, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+              <Button Style="{StaticResource Small}" Content="원격 연결 추가" Command="{Binding AddHost}" />
+              <Button Style="{StaticResource Small}" Content="서버 추가" Command="{Binding Add}" />
+            </StackPanel>
+            <Button DockPanel.Dock="Left" Style="{StaticResource Icon}" Content="&#xE72B;" Margin="0,0,10,0" Command="{Binding Close}" AutomationProperties.Name="목록으로" ToolTip="목록으로" Visibility="{Binding AnyForm, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+            <TextBlock Style="{StaticResource H}" Text="{Binding PageTitle}" />
+          </DockPanel>
+          <ScrollViewer DockPanel.Dock="Top" Style="{StaticResource List}" Visibility="{Binding Editing, Converter={StaticResource Vis}}">
+            <Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                  BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6" Padding="16">
+              <StackPanel DataContext="{Binding Form}">
+                <Grid Margin="0,3" Visibility="{Binding HasPlaces, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                  <TextBlock Text="위치" VerticalAlignment="Center" />
+                  <ComboBox Grid.Column="1" ItemsSource="{Binding Places}" SelectedItem="{Binding Location}" DisplayMemberPath="Name" HorizontalAlignment="Stretch" AutomationProperties.Name="서버 위치" />
+                </Grid>
+                <Grid Margin="0,3" Height="32">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                  <TextBlock Text="등록 방식" VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <RadioButton Content="명령 하나" GroupName="Kind" IsChecked="{Binding IsCommand}" MinWidth="0" Margin="0,0,16,0" VerticalAlignment="Center" ToolTip="npm run dev처럼 계속 떠 있는 명령" />
+                    <RadioButton Content="동작별 명령" GroupName="Kind" IsChecked="{Binding IsActions}" MinWidth="0" Margin="0,0,16,0" VerticalAlignment="Center" ToolTip="app.sh start, app.sh stop처럼 시작과 중지가 따로 있는 명령" />
+                    <RadioButton Content="systemd 서비스" GroupName="Kind" IsChecked="{Binding IsSystemd}" MinWidth="0" VerticalAlignment="Center" Visibility="{Binding Remote, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                  </StackPanel>
+                </Grid>
+                <Grid Margin="0,3" Visibility="{Binding HasFolder, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="폴더" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Text="{Binding Folder, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="서버 폴더" ToolTip="{Binding FolderHint}" />
+                  <Button Grid.Column="2" Style="{StaticResource Small}" Content="폴더 선택" Command="{Binding DataContext.Browse, ElementName=ServersPage}" Visibility="{Binding Local, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                </Grid>
+                <Grid Margin="0,3" Visibility="{Binding Local, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="프로젝트" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Project, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="서버 프로젝트" />
+                </Grid>
+                <Grid Margin="0,3">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="이름" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="서버 이름" />
+                </Grid>
+                <Grid Margin="0,3" Visibility="{Binding IsCommand, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="명령" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Command, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="서버 명령" ToolTip="예: npm run dev" />
+                </Grid>
+                <Grid Margin="0,3" Visibility="{Binding IsSystemd, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="서비스" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Service, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="서비스 이름" ToolTip="예: nginx.service" />
+                </Grid>
+                <CheckBox Content="시스템 서비스 (sudo로 켜고 끕니다)" IsChecked="{Binding SystemService}" Margin="90,0,0,0" Visibility="{Binding IsSystemd, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                <Grid Margin="0,3" Visibility="{Binding IsActions, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="스크립트" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Script, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="스크립트" ToolTip="예: ./app.sh. 입력하면 아래 네 칸을 start, stop, restart, status로 채웁니다" />
+                </Grid>
+                <CheckBox Content="{Binding DetailsText}" IsChecked="{Binding ShowDetails}" Margin="90,0,0,0" Visibility="{Binding IsActions, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                <Grid Margin="0,3" Visibility="{Binding EditCommands, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="시작" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Text="{Binding StartCommand, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="시작 명령" />
+                  <CheckBox Grid.Column="2" Content="sudo" IsChecked="{Binding SudoStart}" MinWidth="0" Margin="12,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="시작 sudo" Visibility="{Binding CanSudo, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                </Grid>
+                <Grid Margin="0,3" Visibility="{Binding EditCommands, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="중지" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Text="{Binding StopCommand, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="중지 명령" />
+                  <CheckBox Grid.Column="2" Content="sudo" IsChecked="{Binding SudoStop}" MinWidth="0" Margin="12,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="중지 sudo" Visibility="{Binding CanSudo, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                </Grid>
+                <Grid Margin="0,3" Visibility="{Binding EditCommands, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="재시작" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Text="{Binding RestartCommand, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="재시작 명령" ToolTip="비우면 중지한 뒤 시작합니다" />
+                  <CheckBox Grid.Column="2" Content="sudo" IsChecked="{Binding SudoRestart}" MinWidth="0" Margin="12,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="재시작 sudo" Visibility="{Binding CanSudo, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                </Grid>
+                <Grid Margin="0,3" Visibility="{Binding EditCommands, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="상태 확인" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Text="{Binding StatusCommand, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="상태 확인 명령" ToolTip="포트가 비어 있을 때 씁니다. 종료 코드가 0이면 실행 중으로 봅니다" />
+                  <CheckBox Grid.Column="2" Content="sudo" IsChecked="{Binding SudoStatus}" MinWidth="0" Margin="12,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="상태 확인 sudo" Visibility="{Binding CanSudo, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                </Grid>
+                <Grid Margin="0,3" Visibility="{Binding EditCommands, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="로그" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding LogSource, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="로그 위치" ToolTip="{Binding LogHint}" />
+                </Grid>
+                <Grid Margin="0,3">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="포트" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="서버 포트" ToolTip="등록해 두면 실행 중인지 가장 정확하게 확인할 수 있습니다" />
+                </Grid>
+                <DockPanel Margin="0,12,0,0">
+                  <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="저장" Command="{Binding DataContext.SaveForm, ElementName=ServersPage}" AutomationProperties.Name="서버 저장" />
+                  <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="취소" Command="{Binding DataContext.Close, ElementName=ServersPage}" />
+                  <Button DockPanel.Dock="Right" Style="{StaticResource Danger}" Content="목록에서 삭제" Command="{Binding DataContext.Delete, ElementName=ServersPage}" Visibility="{Binding Existing, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                  <TextBlock Text="{Binding Error}" Foreground="{DynamicResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Assertive" />
+                </DockPanel>
+              </StackPanel>
+            </Border>
+          </ScrollViewer>
+          <ScrollViewer DockPanel.Dock="Top" Style="{StaticResource List}" Visibility="{Binding EditingHost, Converter={StaticResource Vis}}">
+            <Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                  BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6" Padding="16">
+              <StackPanel DataContext="{Binding HostForm}">
+                <Grid Margin="0,3">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="이름" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="연결 이름" ToolTip="비우면 주소를 이름으로 씁니다" />
+                </Grid>
+                <Grid Margin="0,3">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="주소" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Address, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="연결 주소" ToolTip="예: 192.168.0.10" />
+                </Grid>
+                <Grid Margin="0,3">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="SSH 포트" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="SSH 포트" />
+                </Grid>
+                <Grid Margin="0,3">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <TextBlock Text="계정" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding User, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="연결 계정" />
+                </Grid>
+                <Grid Margin="0,3">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /></Grid.ColumnDefinitions>
+                  <TextBlock Text="비밀번호" VerticalAlignment="Center" />
+                  <PasswordBox x:Name="HostPassword" Grid.Column="1" ToolTip="{Binding PasswordHint}" AutomationProperties.Name="연결 비밀번호" />
+                </Grid>
+                <CheckBox Content="비밀번호를 이 PC에 저장 (Windows 자격 증명 관리자)" IsChecked="{Binding SavePassword}" Margin="90,2,0,0" ToolTip="끄면 DevTray를 켤 때마다 한 번 입력합니다" />
+                <CheckBox Content="sudo에도 접속 비밀번호 사용" IsChecked="{Binding SudoUsesLogin}" Margin="90,2,0,0" ToolTip="켜도 실행할 명령은 매번 확인받습니다" />
+                <DockPanel Margin="90,6,0,0" Visibility="{Binding HasKey, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                  <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="지문 지우기" Command="{Binding DataContext.ForgetKey, ElementName=ServersPage}" ToolTip="다음에 접속할 때 지문을 다시 확인합니다" />
+                  <TextBlock Style="{StaticResource Sub}" Text="{Binding HostKey}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                </DockPanel>
+                <DockPanel Margin="0,12,0,0">
+                  <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="저장하고 접속" Click="OnSaveHost" />
+                  <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="취소" Command="{Binding DataContext.Close, ElementName=ServersPage}" />
+                  <Button DockPanel.Dock="Right" Style="{StaticResource Danger}" Content="연결 삭제" Command="{Binding DataContext.DeleteHost, ElementName=ServersPage}" Visibility="{Binding Existing, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                  <TextBlock Text="{Binding Error}" Foreground="{DynamicResource SystemFillColorCriticalBrush}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Assertive" />
+                </DockPanel>
+              </StackPanel>
+            </Border>
+          </ScrollViewer>
+          <DockPanel Visibility="{Binding NotEditing, Converter={StaticResource Vis}}">
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Sub}" Text="등록한 서버가 없습니다. 오른쪽 위의 서버 추가를 눌러 주세요" Margin="0,8" Visibility="{Binding IsEmpty, Converter={StaticResource Vis}}" />
+          <Border DockPanel.Dock="Bottom" Visibility="{Binding HasSelection, Converter={StaticResource Vis}}" Margin="0,8,0,0">
+            <StackPanel>
+              <DockPanel Margin="0,0,0,6">
+                <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE711;" Command="{Binding CloseLog}" AutomationProperties.Name="로그 닫기" ToolTip="로그 닫기" />
+                <TextBlock Text="{Binding LogTitle}" FontWeight="SemiBold" VerticalAlignment="Center" />
+              </DockPanel>
+              <TextBox x:Name="ServerLog" Text="{Binding Log, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" Height="180" TextWrapping="Wrap" VerticalContentAlignment="Top"
+                       VerticalScrollBarVisibility="Auto" FontFamily="Cascadia Mono, Consolas, Malgun Gothic" FontSize="12" TextChanged="OnLogChanged" AutomationProperties.Name="서버 로그" />
+            </StackPanel>
+          </Border>
+          <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <Button DockPanel.Dock="Right" Style="{StaticResource Danger}" Content="그 프로세스를 끄고 시작" Command="{Binding FreePort}" Visibility="{Binding CanFreePort, Converter={StaticResource Vis}}" />
+            <TextBlock Style="{StaticResource Sub}" Text="{Binding Message}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+          </DockPanel>
+          <ScrollViewer Style="{StaticResource List}">
+            <ItemsControl ItemsSource="{Binding Groups}" Focusable="False">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Margin="0,0,0,12">
+                    <DockPanel>
+                      <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="{Binding ToggleText}" AutomationProperties.Name="{Binding ToggleLabel}" Command="{Binding DataContext.Toggle, ElementName=ServersPage}" CommandParameter="{Binding}" Visibility="{Binding CanToggle, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                      <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE712;" AutomationProperties.Name="{Binding Host.MoreLabel}" Click="OnHostMenu" Visibility="{Binding IsRemote, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                      <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis"><Run Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="  " /><Run Text="{Binding Host.Status, Mode=OneWay, FallbackValue=''}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></TextBlock>
+                    </DockPanel>
+                    <DockPanel Margin="0,8,0,4" Visibility="{Binding Host.HasProblem, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                      <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="다시 접속" Command="{Binding DataContext.Retry, ElementName=ServersPage}" CommandParameter="{Binding}" Visibility="{Binding Host.CanRetry, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                      <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="신뢰하고 접속" Command="{Binding DataContext.Trust, ElementName=ServersPage}" CommandParameter="{Binding}" Visibility="{Binding Host.NeedsTrust, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding Host.NeedsPassword, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                        <PasswordBox x:Name="LoginPassword" Width="180" AutomationProperties.Name="접속 비밀번호" />
+                        <Button Style="{StaticResource Small}" Content="접속" Tag="{Binding ElementName=LoginPassword}" IsDefault="{Binding IsKeyboardFocused, ElementName=LoginPassword}" Click="OnLogin" />
+                      </StackPanel>
+                      <TextBlock Style="{StaticResource Sub}" Text="{Binding Host.Problem, FallbackValue=''}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Sub}" Text="등록한 서버가 없습니다" Margin="0,8" Visibility="{Binding NoServers, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                    <ItemsControl ItemsSource="{Binding Rows}" Focusable="False">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Border Style="{StaticResource Row}">
+                            <StackPanel>
+                            <Grid Background="Transparent" MouseLeftButtonUp="OnServerClick" ToolTip="누르면 로그를 봅니다">
+                              <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="64" /><ColumnDefinition Width="150" /><ColumnDefinition Width="36" /><ColumnDefinition Width="74" /><ColumnDefinition Width="36" /></Grid.ColumnDefinitions>
+                              <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis">
+                                  <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                      <Style.Triggers><DataTrigger Binding="{Binding Selected}" Value="True"><Setter Property="FontWeight" Value="SemiBold" /></DataTrigger></Style.Triggers>
+                                    </Style>
+                                  </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Style="{StaticResource Sub}" Text="{Binding Command}" ToolTip="{Binding Command}" TextTrimming="CharacterEllipsis" />
+                              </StackPanel>
+                              <TextBlock Grid.Column="1" Style="{StaticResource Sub}" Text="{Binding PortText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                              <TextBlock Grid.Column="2" VerticalAlignment="Center" Text="{Binding Status}" ToolTip="{Binding StatusDetail}" FontSize="12">
+                                <TextBlock.Style>
+                                  <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    <Style.Triggers>
+                                      <DataTrigger Binding="{Binding Running}" Value="True"><Setter Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" /></DataTrigger>
+                                      <DataTrigger Binding="{Binding PortTaken}" Value="True"><Setter Property="Foreground" Value="{DynamicResource SystemFillColorCautionBrush}" /></DataTrigger>
+                                      <DataTrigger Binding="{Binding Failed}" Value="True"><Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}" /></DataTrigger>
+                                    </Style.Triggers>
+                                  </Style>
+                                </TextBlock.Style>
+                              </TextBlock>
+                              <Button Grid.Column="3" Style="{StaticResource Icon}" Content="&#xE72C;" AutomationProperties.Name="{Binding RestartLabel}" ToolTip="재시작" Visibility="{Binding CanRestart, Converter={StaticResource Vis}, FallbackValue=Collapsed}" Command="{Binding DataContext.Restart, ElementName=ServersPage}" CommandParameter="{Binding}" />
+                              <Button Grid.Column="5" Style="{StaticResource Icon}" Content="&#xE712;" AutomationProperties.Name="{Binding MoreLabel}" ToolTip="더 보기" Click="OnServerMenu" />
+                              <Button Grid.Column="4" Style="{StaticResource Small}" Content="시작" AutomationProperties.Name="{Binding StartLabel}" Visibility="{Binding NotRunning, Converter={StaticResource Vis}}" IsEnabled="{Binding Ready}" Command="{Binding DataContext.Start, ElementName=ServersPage}" CommandParameter="{Binding}" />
+                              <Button Grid.Column="4" Style="{StaticResource Small}" Content="중지" AutomationProperties.Name="{Binding StopLabel}" Visibility="{Binding Running, Converter={StaticResource Vis}}" IsEnabled="{Binding Ready}" Command="{Binding DataContext.Stop, ElementName=ServersPage}" CommandParameter="{Binding}" />
+                            </Grid>
+                            <Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" CornerRadius="6" Padding="12" Margin="0,8,0,4" IsVisibleChanged="OnAskShown" Visibility="{Binding IsAsking, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                              <StackPanel>
+                                <TextBlock Text="{Binding AskTitle}" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive" />
+                                <TextBlock Text="{Binding AskCommand}" FontFamily="Cascadia Mono, Consolas, Malgun Gothic" FontSize="12" TextWrapping="Wrap" Margin="0,6" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                  <PasswordBox x:Name="SudoPassword" Width="200" AutomationProperties.Name="sudo 비밀번호" ToolTip="이번 실행에만 쓰고 저장하지 않습니다" Visibility="{Binding AskPassword, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                                  <Button Style="{StaticResource Small}" Content="취소" Command="{Binding DataContext.CancelAsk, ElementName=ServersPage}" CommandParameter="{Binding}" />
+                                  <Button Style="{StaticResource Danger}" Content="{Binding AskConfirm}" Tag="{Binding ElementName=SudoPassword}" IsDefault="{Binding IsKeyboardFocused, ElementName=SudoPassword}" Click="OnConfirmSudo" />
+                                </StackPanel>
+                              </StackPanel>
+                            </Border>
+                            </StackPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+          </DockPanel>
+        </DockPanel>
+
+        <DockPanel x:Name="PortsPage" Visibility="Collapsed">
+          <DockPanel DockPanel.Dock="Top" Style="{StaticResource Header}">
+            <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="새로고침" Command="{Binding Refresh}" />
+            <CheckBox DockPanel.Dock="Right" Content="개발용만" IsChecked="{Binding DevOnly}" Margin="12,0,6,0" MinWidth="0" VerticalAlignment="Center" />
+            <TextBlock DockPanel.Dock="Left" Style="{StaticResource H}" Text="포트" Margin="0,0,20,0" />
+            <TextBlock DockPanel.Dock="Left" Text="검색" VerticalAlignment="Center" Margin="0,0,8,0" />
+            <TextBox x:Name="Search" Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="포트 또는 프로세스 검색" ToolTip="포트 번호 또는 프로세스 이름" />
+          </DockPanel>
+          <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Sub}" Text="{Binding Message}" TextWrapping="Wrap" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite" />
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Sub}" Text="표시할 포트가 없습니다" Margin="0,16" Visibility="{Binding IsEmpty, Converter={StaticResource Vis}}" />
+          <ScrollViewer Style="{StaticResource List}">
+            <ItemsControl ItemsSource="{Binding Rows}" Focusable="False">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Style="{StaticResource Row}">
+                    <DockPanel>
+                      <TextBlock DockPanel.Dock="Left" Width="64" Text="{Binding Port}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Style="{StaticResource Sub}" Text="{Binding ProtectedText}" Visibility="{Binding IsProtected, Converter={StaticResource Vis}}" />
+                        <Button Style="{StaticResource Small}" Content="종료" AutomationProperties.Name="{Binding KillLabel}" Visibility="{Binding CanAsk, Converter={StaticResource Vis}}"
+                                Command="{Binding DataContext.Ask, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}" />
+                        <StackPanel Orientation="Horizontal" Visibility="{Binding Asking, Converter={StaticResource Vis}}">
+                          <Button Style="{StaticResource Small}" Content="취소" Command="{Binding DataContext.Cancel, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}" />
+                          <Button Style="{StaticResource Danger}" Content="종료 확인" Command="{Binding DataContext.Kill, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}" />
+                        </StackPanel>
+                      </StackPanel>
+                      <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+                        <TextBlock><Run Text="{Binding Name, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding PidText, Mode=OneWay}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></TextBlock>
+                        <TextBlock Style="{StaticResource Sub}" Text="{Binding Detail}" ToolTip="{Binding FullDetail}" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                    </DockPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+
+        <DockPanel x:Name="GpuPage" Visibility="Collapsed">
+          <DockPanel DockPanel.Dock="Top" Style="{StaticResource Header}">
+            <ComboBox DockPanel.Dock="Right" ItemsSource="{Binding Names}" SelectedIndex="{Binding Index}" Visibility="{Binding HasMany, Converter={StaticResource Vis}}" AutomationProperties.Name="GPU 선택" />
+            <TextBlock Style="{StaticResource H}" Text="GPU" />
+            <TextBlock Style="{StaticResource Sub}" Text="{Binding Name}" Margin="10,3,0,0" VerticalAlignment="Center" />
+          </DockPanel>
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Sub}" TextWrapping="Wrap" Visibility="{Binding Unavailable, Converter={StaticResource Vis}}"
+                     Text="GPU를 찾지 못했습니다" />
+          <DockPanel Visibility="{Binding Available, Converter={StaticResource Vis}}">
+            <StackPanel DockPanel.Dock="Top">
+              <DockPanel Margin="0,0,0,6">
+                <TextBlock Text="{Binding MemoryName}" FontWeight="SemiBold" VerticalAlignment="Bottom" />
+                <TextBlock HorizontalAlignment="Right"><Run Text="{Binding Used, Mode=OneWay}" FontSize="20" FontWeight="SemiBold" /><Run Text=" " /><Run Text="{Binding Total, Mode=OneWay}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" /></TextBlock>
+              </DockPanel>
+              <ProgressBar Value="{Binding UsedPercent, Mode=OneWay}" Maximum="100" Height="6" AutomationProperties.Name="VRAM 사용률" />
+              <UniformGrid Rows="1" Margin="-4,12,-4,12">
+                <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Style="{StaticResource Sub}" Text="GPU 사용률" /><TextBlock Text="{Binding Load}" FontSize="20" FontWeight="SemiBold" /></StackPanel></Border>
+                <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Style="{StaticResource Sub}" Text="온도" /><TextBlock Text="{Binding Temperature}" FontSize="20" FontWeight="SemiBold" /></StackPanel></Border>
+                <Border Style="{StaticResource Tile}"><StackPanel><TextBlock Style="{StaticResource Sub}" Text="{Binding PowerLimit}" /><TextBlock Text="{Binding Power}" FontSize="20" FontWeight="SemiBold" /></StackPanel></Border>
+              </UniformGrid>
+              <TextBlock Style="{StaticResource Sub}" Text="{Binding HistoryTitle}" />
+              <Border BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1" Margin="0,4,0,12">
+                <Canvas x:Name="Chart" Height="60" ClipToBounds="True" SizeChanged="OnChartSize">
+                  <Polyline x:Name="ChartLine" StrokeThickness="2" StrokeLineJoin="Round" Stroke="{DynamicResource AccentFillColorDefaultBrush}" />
+                </Canvas>
+              </Border>
+              <TextBlock Text="{Binding ProcessesTitle}" FontWeight="SemiBold" />
+            </StackPanel>
+            <Grid DockPanel.Dock="Bottom" Margin="0,12,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="170" /><ColumnDefinition Width="44" /></Grid.ColumnDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="32" /><RowDefinition Height="32" /></Grid.RowDefinitions>
+              <CheckBox Content="{Binding AlertTitle}" IsChecked="{Binding AlertOn}" MinWidth="0" Margin="0,0,20,0" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="3" Text="알림 기준" VerticalAlignment="Center" Margin="12,0,12,0" />
+              <Slider Grid.Row="0" Grid.Column="4" Minimum="50" Maximum="100" TickFrequency="5" SmallChange="5" LargeChange="10" IsSnapToTickEnabled="True" Value="{Binding AlertPercent}" VerticalAlignment="Center" AutomationProperties.Name="VRAM 알림 기준" />
+              <TextBlock Grid.Column="5" Text="{Binding AlertText}" TextAlignment="Right" VerticalAlignment="Center" />
+              <CheckBox Grid.Row="1" Content="화면 위젯" IsChecked="{Binding WidgetOn}" MinWidth="0" Margin="0,0,20,0" VerticalAlignment="Center" />
+              <CheckBox Grid.Row="1" Grid.Column="1" Content="클릭 통과" IsChecked="{Binding WidgetClickThrough}" MinWidth="0" VerticalAlignment="Center" ToolTip="위젯 뒤에 있는 창을 클릭할 수 있습니다. 켜 두면 위젯을 옮길 수 없습니다" />
+              <TextBlock Grid.Row="1" Grid.Column="3" Text="배경 불투명도" VerticalAlignment="Center" Margin="12,0,12,0" />
+              <Slider Grid.Row="1" Grid.Column="4" Minimum="10" Maximum="100" TickFrequency="5" SmallChange="5" LargeChange="10" IsSnapToTickEnabled="True" Value="{Binding WidgetOpacityPercent}" VerticalAlignment="Center" AutomationProperties.Name="위젯 불투명도" ToolTip="낮을수록 투명합니다" />
+              <TextBlock Grid.Row="1" Grid.Column="5" Text="{Binding WidgetOpacityText}" TextAlignment="Right" VerticalAlignment="Center" />
+            </Grid>
+            <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Sub}" Text="{Binding Message}" TextWrapping="Wrap" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite" />
+            <ScrollViewer Style="{StaticResource List}">
+              <StackPanel>
+                <ItemsControl ItemsSource="{Binding Rows}" Focusable="False">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border Style="{StaticResource Row}">
+                        <Grid>
+                          <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="140" /><ColumnDefinition Width="80" /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                          <StackPanel VerticalAlignment="Center" Margin="0,0,16,0" ToolTip="{Binding FullDetail}">
+                            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Style="{StaticResource Sub}" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                          <ProgressBar Grid.Column="1" Value="{Binding Percent, Mode=OneWay}" Maximum="100" Height="4" VerticalAlignment="Center" Visibility="{Binding NotAsking, Converter={StaticResource Vis}}" />
+                          <TextBlock Grid.Column="2" Text="{Binding Size}" TextAlignment="Right" FontWeight="SemiBold" VerticalAlignment="Center" Visibility="{Binding NotAsking, Converter={StaticResource Vis}}" />
+                          <TextBlock Grid.Column="3" Style="{StaticResource Sub}" Text="보호됨" ToolTip="{Binding ProtectedReason}" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="{Binding IsProtected, Converter={StaticResource Vis}}" />
+                          <Button Grid.Column="3" Style="{StaticResource Small}" Content="종료" HorizontalAlignment="Right" AutomationProperties.Name="{Binding KillLabel}" Visibility="{Binding CanAsk, Converter={StaticResource Vis}}" Command="{Binding DataContext.Ask, ElementName=GpuPage}" CommandParameter="{Binding}" />
+                          <StackPanel Grid.Column="1" Grid.ColumnSpan="3" Orientation="Horizontal" HorizontalAlignment="Right" Visibility="{Binding Asking, Converter={StaticResource Vis}}">
+                            <Button Style="{StaticResource Small}" Content="취소" Command="{Binding DataContext.Cancel, ElementName=GpuPage}" CommandParameter="{Binding}" />
+                            <Button Style="{StaticResource Danger}" Content="종료 확인" Command="{Binding DataContext.Kill, ElementName=GpuPage}" CommandParameter="{Binding}" />
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <DockPanel Margin="0,10" Visibility="{Binding HasProtected, Converter={StaticResource Vis}}">
+                  <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="{Binding ProtectedToggle}" Command="{Binding ToggleProtected}" />
+                  <TextBlock Style="{StaticResource Sub}" Text="{Binding ProtectedSummary}" VerticalAlignment="Center" />
+                </DockPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </DockPanel>
+        </DockPanel>
+
+        <Grid x:Name="EnvPage" Visibility="Collapsed">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="230" /><ColumnDefinition /></Grid.ColumnDefinitions>
+          <DockPanel Margin="0,0,16,0">
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Height="32" Margin="0,0,0,12">
+              <RadioButton Content="사용자" GroupName="Scope" IsChecked="{Binding IsUser}" MinWidth="0" Margin="0,0,14,0" />
+              <RadioButton Content="시스템" GroupName="Scope" IsChecked="{Binding IsMachine}" MinWidth="0" />
+            </StackPanel>
+            <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+              <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="새 변수" Command="{Binding AddVariable}" />
+              <TextBox Text="{Binding NewName, UpdateSourceTrigger=PropertyChanged}" MinWidth="0" AutomationProperties.Name="새 변수 이름" ToolTip="새 변수 이름" />
+            </DockPanel>
+            <ListBox ItemsSource="{Binding Variables}" SelectedItem="{Binding Selected}" BorderThickness="0" Background="Transparent"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="변수 목록">
+              <ListBox.ItemContainerStyle>
+                <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="AutomationProperties.Name" Value="{Binding Name}" /></Style>
+              </ListBox.ItemContainerStyle>
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel>
+                    <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Style="{StaticResource Sub}" Text="{Binding Preview}" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </DockPanel>
+          <DockPanel Grid.Column="1" Visibility="{Binding HasSelection, Converter={StaticResource Vis}}">
+            <DockPanel DockPanel.Dock="Top" Style="{StaticResource Header}">
+              <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="새로고침" Command="{Binding Refresh}" />
+              <TextBlock DockPanel.Dock="Right" Style="{StaticResource Sub}" Text="{Binding Selected.Diagnosis}" VerticalAlignment="Center" Margin="12,0,6,0" />
+              <TextBlock Style="{StaticResource H}" Text="{Binding Selected.Title}" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+            <StackPanel DockPanel.Dock="Bottom">
+              <DockPanel Margin="0,8,0,0" Visibility="{Binding Selected.IsPath, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="폴더 선택" Command="{Binding Browse}" />
+                <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="추가" Command="{Binding AddEntry}" />
+                <TextBox Text="{Binding NewEntry, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="추가할 경로" ToolTip="추가할 경로">
+                  <TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding AddEntry}" /></TextBox.InputBindings>
+                </TextBox>
+              </DockPanel>
+              <Border Visibility="{Binding Reviewing, Converter={StaticResource Vis}}" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                      BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,12,0,0">
+                <StackPanel>
+                  <TextBlock Text="저장 전 확인" FontWeight="SemiBold" Margin="0,0,0,6" />
+                  <ScrollViewer MaxHeight="130" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding Diff}" Focusable="False">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <TextBlock Text="{Binding Text}" TextWrapping="Wrap">
+                            <TextBlock.Style>
+                              <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                <Style.Triggers>
+                                  <DataTrigger Binding="{Binding Kind}" Value="removed"><Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}" /></DataTrigger>
+                                  <DataTrigger Binding="{Binding Kind}" Value="added"><Setter Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" /></DataTrigger>
+                                </Style.Triggers>
+                              </Style>
+                            </TextBlock.Style>
+                          </TextBlock>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </ScrollViewer>
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                    <Button Style="{StaticResource Small}" Content="취소" Command="{Binding CancelReview}" />
+                    <Button Style="{StaticResource Small}" Content="{Binding ConfirmLabel}" Command="{Binding Confirm}" />
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+              <DockPanel Margin="0,12,0,0">
+                <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="검토 후 저장" Command="{Binding Review}" />
+                <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="되돌리기" Command="{Binding Undo}" />
+                <Button DockPanel.Dock="Right" Style="{StaticResource Danger}" Content="변수 삭제" Command="{Binding Delete}" Visibility="{Binding Selected.CanDelete, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+                <TextBlock Style="{StaticResource Sub}" Text="{Binding Message}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+              </DockPanel>
+            </StackPanel>
+            <Grid>
+              <TextBox Text="{Binding Selected.Text, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" AcceptsReturn="False" VerticalAlignment="Top"
+                       AutomationProperties.Name="변수 값" Visibility="{Binding Selected.IsText, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
+              <ScrollViewer Style="{StaticResource List}" Visibility="{Binding Selected.IsPath, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                <ItemsControl ItemsSource="{Binding Selected.Rows}" Focusable="False">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <DockPanel Margin="0,2">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE74D;" ToolTip="삭제" AutomationProperties.Name="경로 삭제" Command="{Binding DataContext.Remove, ElementName=EnvPage}" CommandParameter="{Binding}" />
+                        <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE70D;" ToolTip="아래로" AutomationProperties.Name="아래로 이동" Command="{Binding DataContext.Down, ElementName=EnvPage}" CommandParameter="{Binding}" />
+                        <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE70E;" ToolTip="위로" AutomationProperties.Name="위로 이동" Command="{Binding DataContext.Up, ElementName=EnvPage}" CommandParameter="{Binding}" />
+                        <Grid DockPanel.Dock="Right" Width="104" Margin="8,0,2,0"><Border CornerRadius="4" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                          <Border.Style>
+                            <Style TargetType="Border">
+                              <Setter Property="Background" Value="{DynamicResource SystemFillColorCautionBackgroundBrush}" />
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsError}" Value="True"><Setter Property="Background" Value="{DynamicResource SystemFillColorCriticalBackgroundBrush}" /></DataTrigger>
+                                <DataTrigger Binding="{Binding Tag}" Value=""><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Border.Style>
+                          <TextBlock Text="{Binding Tag}" FontSize="12" />
+                        </Border></Grid>
+                        <TextBox Text="{Binding Text}" ToolTip="{Binding Text}" MinWidth="0" AutomationProperties.Name="경로" />
+                      </DockPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Grid>
+          </DockPanel>
+        </Grid>
+
+        <DockPanel x:Name="BackupsPage" Visibility="Collapsed">
+          <DockPanel DockPanel.Dock="Top" Style="{StaticResource Header}"><TextBlock Style="{StaticResource H}" Text="백업" /><TextBlock Style="{StaticResource Sub}" Text="환경 변수를 바꾸기 전 값" Margin="10,3,0,0" VerticalAlignment="Center" /></DockPanel>
+          <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Sub}" Text="{Binding Message}" TextWrapping="Wrap" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite" />
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Sub}" Text="아직 백업이 없습니다. 환경 변수를 저장하면 자동으로 만들어집니다" Visibility="{Binding IsEmpty, Converter={StaticResource Vis}}" />
+          <ScrollViewer Style="{StaticResource List}">
+            <ItemsControl ItemsSource="{Binding Rows}" Focusable="False">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Style="{StaticResource Row}">
+                    <DockPanel>
+                      <TextBlock DockPanel.Dock="Left" Width="150" Text="{Binding Time}" VerticalAlignment="Center" />
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button Style="{StaticResource Small}" Content="복원" Visibility="{Binding NotAsking, Converter={StaticResource Vis}}" Command="{Binding DataContext.Ask, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}" />
+                        <StackPanel Orientation="Horizontal" Visibility="{Binding Asking, Converter={StaticResource Vis}}">
+                          <Button Style="{StaticResource Small}" Content="취소" Command="{Binding DataContext.Cancel, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}" />
+                          <Button Style="{StaticResource Small}" Content="복원 확인" Command="{Binding DataContext.Restore, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}" />
+                        </StackPanel>
+                      </StackPanel>
+                      <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Style="{StaticResource Sub}" Text="{Binding Detail}" TextWrapping="Wrap" />
+                      </StackPanel>
+                    </DockPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+
+        <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
+          <DockPanel Style="{StaticResource Header}"><TextBlock Style="{StaticResource H}" Text="설정" /></DockPanel>
+          <CheckBox x:Name="Startup" Content="Windows 시작 시 자동 실행" Checked="OnStartup" Unchecked="OnStartup" />
+          <CheckBox x:Name="Hotkey" Content="Ctrl+Alt+P로 창 열기" Checked="OnHotkey" Unchecked="OnHotkey" />
+          <Grid Margin="0,16,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="74" /><ColumnDefinition Width="74" /></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="40" /><RowDefinition Height="40" /><RowDefinition /></Grid.RowDefinitions>
+            <TextBlock Text="개발용 포트" VerticalAlignment="Center" />
+            <TextBox x:Name="DevPorts" Grid.Column="1" VerticalAlignment="Center" AutomationProperties.Name="개발용 포트" />
+            <Button Grid.Column="2" Style="{StaticResource Small}" Content="적용" Click="OnApplyPorts" />
+            <Button Grid.Column="3" Style="{StaticResource Small}" Content="기본값" Click="OnDefaultPorts" />
+            <TextBlock Grid.Row="1" Text="숨길 포트" VerticalAlignment="Center" />
+            <TextBox x:Name="HiddenPorts" Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" AutomationProperties.Name="숨길 포트" ToolTip="비워 두면 숨기지 않습니다" />
+            <Button Grid.Row="1" Grid.Column="2" Style="{StaticResource Small}" Content="적용" AutomationProperties.Name="숨길 포트 적용" Click="OnApplyHidden" />
+            <Button Grid.Row="1" Grid.Column="3" Style="{StaticResource Small}" Content="기본값" AutomationProperties.Name="숨길 포트 기본값" Click="OnDefaultHidden" />
+            <TextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" Style="{StaticResource Sub}" Text="쉼표로 구분하고 범위는 3000-3999처럼 입력합니다. 숨긴 포트는 개발용만을 끄면 볼 수 있습니다" TextWrapping="Wrap" Margin="0,4,0,0" />
+          </Grid>
+          <TextBlock x:Name="SettingsMessage" Style="{StaticResource Sub}" Margin="0,16,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>
