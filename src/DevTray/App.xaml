@@ -32,7 +32,10 @@
       <Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}" />
     </Style>
     <Style x:Key="Icon" TargetType="Button" BasedOn="{StaticResource Small}">
-      <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
+      <!-- 글꼴을 버튼에 주면 메뉴와 말풍선까지 이어져 한글이 깨진다 -->
+      <Setter Property="ContentTemplate">
+        <Setter.Value><DataTemplate><TextBlock Text="{Binding}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" /></DataTemplate></Setter.Value>
+      </Setter>
       <Setter Property="Width" Value="32" />
       <Setter Property="MinWidth" Value="32" />
       <Setter Property="Padding" Value="0" />
