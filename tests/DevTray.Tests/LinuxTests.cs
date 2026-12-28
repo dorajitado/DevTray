@@ -46,6 +46,11 @@ static class LinuxTests
             """);
         var front = new ServerConfig("front", "", "front", "python3 -m http.server 8101", "~/app", 8101, "ci");
         var fork = new ServerConfig("fork", "", "fork", "./run.sh start 8102", "~/app", 8102, "ci");
+        Test("Korean output in UTF-8 and EUC-KR", () =>
+        {
+            var r = ssh.Run("echo '한글 명령'; printf '\\307\\321\\261\\333\\n'; echo 오류 >&2; exit 4");
+            True(r is { Code: 4, Output: "한글 명령\n한글\n오류\n" }, $"{r.Code} {r.Output}");
+        });
         Test("foreground command", () =>
         {
             Do(front, ServerAction.Start); True(Wait(front, v => v.Running && v.Ports.Count == 1).Owned, "not owned");
