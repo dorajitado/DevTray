@@ -117,7 +117,7 @@ static class LinuxTests
             var log = RemoteServers.ReadLog(ssh, sol)!; True(log.Contains("GET /"), log);
             log = RemoteServers.ReadLog(ssh, sol, See(sol), LogSource.Auto)!; True(log.Contains("[로그 파일]"), log);
             var found = RemoteServers.FindLogs(ssh, sol); True(found.Count == 2 && found.All(f => f.Contains("/sol/logs/server-")), string.Join(",", found));
-            Sh("pkill -u $(id -u) -f 'http.server 8106'"); Wait(sol, v => v.Running && v.Ports.SequenceEqual([8105]));
+            Sh("pkill -u $(id -u) -f '[h]ttp.server 8106'"); Wait(sol, v => v.Running && v.Ports.SequenceEqual([8105]));
             Do(sol, ServerAction.Stop); Wait(sol, v => !v.Running);
             True(RemoteServers.ReadLog(ssh, sol)!.Contains("GET /"), "log gone after stop");
         });
