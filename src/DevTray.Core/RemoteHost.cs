@@ -64,7 +64,11 @@ public sealed class RemoteHost : IRemoteLink
         if (input is not null)
             using (var stdin = c.CreateInputStream()) stdin.Write(Encoding.UTF8.GetBytes(input + "\n"));
         c.EndExecute(running);
-        return (c.ExitStatus ?? -1, c.Result + c.Error);
+        // 솔루션 로그에는 EUC-KR이 섞이기도 해서 바이트로 받아 줄마다 읽는다.
+        using var bytes = new MemoryStream();
+        c.OutputStream.CopyTo(bytes);
+        c.ExtendedOutputStream.CopyTo(bytes);
+        return (c.ExitStatus ?? -1, ServerManager.DecodeText(bytes.ToArray()));
     }
 
     public void Dispose() => _client.Dispose();

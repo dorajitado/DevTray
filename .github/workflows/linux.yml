@@ -25,5 +25,13 @@ jobs:
           sudo systemctl restart ssh
           printf '[Service]\nExecStart=/usr/bin/python3 -m http.server 8103\n' | sudo tee /etc/systemd/system/devtray-ci.service >/dev/null
           sudo systemctl daemon-reload
+          # 전용 계정으로 띄우는 솔루션을 흉내 낸다.
+          sudo useradd -m -s /bin/bash solacct
+          sudo mkdir -p /opt/sol/private
+          printf '#!/bin/sh\nnohup python3 -u -m http.server 8107 >private/app.log 2>&1 &\n' | sudo tee /opt/sol/start.sh >/dev/null
+          printf '#!/bin/sh\npkill -u $(id -u) -f "http.server 8107"\n' | sudo tee /opt/sol/stop.sh >/dev/null
+          echo secret | sudo tee /opt/sol/secret.log >/dev/null
+          sudo chmod 755 /opt/sol/*.sh && sudo chmod 600 /opt/sol/secret.log && sudo chmod 700 /opt/sol/private && sudo chown -R solacct /opt/sol
+          echo 'devtray ALL=(solacct) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/devtray >/dev/null
           dotnet build tests/DevTray.Tests -p:EnableWindowsTargeting=true -v q --nologo
           dotnet tests/DevTray.Tests/bin/Debug/net10.0-windows/DevTray.Tests.dll linux devtray

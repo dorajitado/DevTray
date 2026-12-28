@@ -13,11 +13,47 @@ public enum ServerKind { Command, Actions, Systemd }
 public sealed record ServerActions(string Start, string Stop, string Restart = "", string Status = "", string Log = "",
     bool SudoStart = false, bool SudoStop = false, bool SudoRestart = false, bool SudoStatus = false);
 
+/// <summary>볼 수 있는 로그 하나. Path가 비어 있으면 DevTray가 받은 출력과 자동으로 찾은 파일을 뜻한다.</summary>
+public sealed partial record LogSource(string Name, string Path)
+{
+    public static readonly LogSource Auto = new("실행 출력", "");
+
+    /// <summary>한 줄에 하나씩, '이름 = 위치' 또는 위치만 적는다.</summary>
+    public static List<LogSource> Parse(string text) => text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(line =>
+    {
+        var m = Named().Match(line);
+        var path = (m.Success ? m.Groups[2].Value : line).Trim('"');
+        return new LogSource(m.Success ? m.Groups[1].Value : path.Any(char.IsWhiteSpace) ? path : path[(path.LastIndexOfAny(['/', '\\']) + 1)..], path);
+    }).ToList();
+
+    /// <summary>날짜가 들어간 파일 이름은 내일도 맞도록 * 로 바꾼다.</summary>
+    public static string FollowDates(string path)
+    {
+        var name = path.LastIndexOfAny(['/', '\\']) + 1;
+        return path[..name] + Date().Replace(path[name..], "*", 1);
+    }
+
+    [GeneratedRegex(@"^([^/\\~=]{1,30}?)\s+=\s+(.+)$")] private static partial Regex Named();
+    [GeneratedRegex(@"20\d\d([-_.]?)(0[1-9]|1[0-2])\1([0-2]\d|3[01])([-_.]?\d{2,6})?")] private static partial Regex Date();
+}
+
+/// <param name="Port">대표 포트.</param>
+/// <param name="MorePorts">함께 확인할 포트. 쉼표로 구분한다.</param>
+/// <param name="Logs">로그 위치. 한 줄에 하나.</param>
+/// <param name="RunAs">원격의 동작별 명령을 실행할 계정. 비어 있으면 접속한 계정.</param>
 /// <param name="Command">Systemd이면 서비스 이름. Actions이면 쓰지 않는다.</param>
 /// <param name="Host">원격 서버의 연결 ID. 내 PC이면 null.</param>
 /// <param name="Sudo">Systemd에서 시스템 서비스인지. 아니면 사용자 서비스.</param>
 public sealed record ServerConfig(string Id, string Project, string Name, string Command, string Folder, int? Port,
-    string? Host = null, ServerKind Kind = ServerKind.Command, ServerActions? Actions = null, bool Sudo = false);
+    string? Host = null, ServerKind Kind = ServerKind.Command, ServerActions? Actions = null, bool Sudo = false,
+    string MorePorts = "", string Logs = "", string RunAs = "")
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<int> AllPorts => Port is not { } first ? [] :
+        [first, .. MorePorts.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(p => int.TryParse(p, out var n) ? n : 0).Where(n => n != first)];
+    [System.Text.Json.Serialization.JsonIgnore]
+    public List<LogSource> LogSources => LogSource.Parse(Logs != "" ? Logs : Actions?.Log ?? "");
+}
 
 public enum ServerStatus { Stopped, Running, Exited }
 
@@ -109,7 +145,7 @@ public sealed partial class ServerManager : IDisposable
     {
         Validate(server);
         if (server.Host is null && !Directory.Exists(server.Folder)) throw new ArgumentException("폴더를 찾을 수 없습니다.");
-        if (server.Port is < 1 or > 65535) throw new ArgumentException("포트는 1~65535 사이여야 합니다.");
+        if (server.AllPorts.Any(p => p is < 1 or > 65535)) throw new ArgumentException("포트는 1~65535 사이여야 합니다.");
         lock (_lock)
         {
             var next = _servers.ToList();
@@ -137,6 +173,8 @@ public sealed partial class ServerManager : IDisposable
         }
         else if (s.Command == "") throw new ArgumentException(s.Kind == ServerKind.Systemd ? "서비스 이름을 입력해 주세요." : "명령을 입력해 주세요.");
         else if (s.Kind == ServerKind.Systemd && !Regex.IsMatch(s.Command, @"^[A-Za-z0-9_@][A-Za-z0-9:_.@\\-]*$")) throw new ArgumentException("서비스 이름이 올바르지 않습니다. 예: nginx.service");
+        if (s.Logs.AsSpan().IndexOfAny('\r', '\0') >= 0 || s.Logs.Length > 4000) throw new ArgumentException("로그 위치가 올바르지 않습니다.");
+        if (s.RunAs != "" && !Regex.IsMatch(s.RunAs, @"^[A-Za-z_][A-Za-z0-9_.-]*$")) throw new ArgumentException("실행 계정에는 리눅스 계정 이름만 입력해 주세요. 예: tomcat");
         if (s.Host is null && s.Kind == ServerKind.Systemd) throw new ArgumentException("systemd 서비스는 원격 서버에서만 쓸 수 있습니다.");
     }
 
@@ -149,7 +187,7 @@ public sealed partial class ServerManager : IDisposable
             Write("servers.json", next);
             _servers = next;
             _exited.Remove(id);
-            File.Delete(LogPath(id));
+            if (File.Exists(LogPath(id))) File.Delete(LogPath(id));
         }
     }
 
@@ -176,17 +214,17 @@ public sealed partial class ServerManager : IDisposable
         {
             if (s.Kind == ServerKind.Actions)
             {
-                var listener = listeners.FirstOrDefault(p => p.Port == s.Port);
-                var on = s.Port is not null ? listener is not null : CheckStatus(s);
-                return new ServerView(new(on ? ServerStatus.Running : ServerStatus.Stopped), listener is null ? [] : [listener.Port], null);
+                var open = s.AllPorts.Where(p => listeners.Any(l => l.Port == p)).ToList();
+                var on = s.Port is not null ? open.Count > 0 : CheckStatus(s);
+                return new ServerView(new(on ? ServerStatus.Running : ServerStatus.Stopped), open, null);
             }
             if (states[i].Status == ServerStatus.Running)
             {
                 var pids = ProcessTools.Descendants(states[i].Pid, states[i].Created).Select(p => p.Pid).ToHashSet();
                 return new ServerView(states[i], listeners.Where(p => pids.Contains(p.Pid)).Select(p => p.Port).Distinct().ToList(), null);
             }
-            var used = listeners.FirstOrDefault(p => p.Port == s.Port);
-            return used is null ? new ServerView(states[i], [], null) : new(states[i], [used.Port], Identify(s, used));
+            var used = s.AllPorts.Select(p => listeners.FirstOrDefault(l => l.Port == p)).FirstOrDefault(l => l is not null);
+            return used is null ? new ServerView(states[i], [], null) : new(states[i], s.AllPorts.Where(p => listeners.Any(l => l.Port == p)).ToList(), Identify(s, used));
         }).ToList();
     }
 
@@ -265,7 +303,7 @@ public sealed partial class ServerManager : IDisposable
 
     /// <summary>설정한 포트를 이미 쓰고 있는 프로세스.</summary>
     public static PortEntry? PortConflict(ServerConfig server) =>
-        server.Port is { } port ? PortScanner.Scan().FirstOrDefault(p => p.Port == port) : null;
+        server.Port is not null ? PortScanner.Scan().FirstOrDefault(p => server.AllPorts.Contains(p.Port)) : null;
 
     public void Start(ServerConfig server)
     {
@@ -304,13 +342,36 @@ public sealed partial class ServerManager : IDisposable
     /// <summary>로그의 마지막 부분. 색상 코드를 지우고, UTF-8이 아닌 줄은 한국어 코드 페이지로 읽는다.</summary>
     public string ReadLog(string id, int maxLines = 300) => ReadFile(LogPath(id), maxLines);
 
-    /// <summary>동작별 명령에 로그 파일을 등록했으면 그 파일을, 아니면 명령의 출력을 읽는다.</summary>
-    public string ReadLog(ServerConfig s) =>
-        s.Actions is { Log: not "" } a && Path.Combine(s.Folder, a.Log.Trim('"')) is var file && File.Exists(file) ? ReadFile(file, 300) : ReadLog(s.Id);
+    /// <summary>로그 위치를 등록했으면 그 파일을, 아니면 명령의 출력을 읽는다.</summary>
+    public string ReadLog(ServerConfig s, LogSource? source = null)
+    {
+        source ??= s.LogSources.FirstOrDefault() ?? LogSource.Auto;
+        if (source.Path == "") return ReadLog(s.Id);
+        try
+        {
+            var path = Path.Combine(s.Folder, source.Path);
+            if (path.AsSpan().IndexOfAny('*', '?') < 0) return File.Exists(path) ? ReadFile(path, 300, true) : $"파일을 찾지 못했습니다: {path}";
+            var newest = new DirectoryInfo(Path.GetDirectoryName(path)!).EnumerateFiles(Path.GetFileName(path)).MaxBy(f => f.LastWriteTimeUtc);
+            return newest is null ? $"파일을 찾지 못했습니다: {path}" : $"[로그 파일] {newest.FullName}\n{ReadFile(newest.FullName, 300, true)}";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return $"로그를 읽지 못했습니다: {e.Message}"; }
+    }
+
+    /// <summary>등록한 폴더와 그 옆에서 최근 30일 안에 쓴 로그 파일을 찾는다.</summary>
+    public static List<string> FindLogs(ServerConfig s)
+    {
+        var options = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3, IgnoreInaccessible = true };
+        return new DirectoryInfo(s.Folder).EnumerateFiles("*.log", options).Take(5000)
+            .Where(f => !f.FullName.Contains("\\node_modules\\") && f.LastWriteTimeUtc > DateTime.UtcNow.AddDays(-30))
+            .OrderByDescending(f => f.LastWriteTimeUtc).Select(f => f.FullName).Take(15).ToList();
+    }
 
     public static string StripAnsi(string text) => Ansi().Replace(text, "");
 
-    static string ReadFile(string path, int maxLines)
+    /// <summary>UTF-8이 아닌 줄은 한국어 코드 페이지로 읽는다.</summary>
+    internal static string DecodeText(ReadOnlySpan<byte> bytes) => string.Join('\n', Decode(bytes));
+
+    static string ReadFile(string path, int maxLines, bool explain = false)
     {
         try
         {
@@ -323,7 +384,7 @@ public sealed partial class ServerManager : IDisposable
             if (from > 0) lines.RemoveAt(0);
             return string.Join('\n', lines.TakeLast(maxLines));
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return explain ? $"로그를 읽지 못했습니다: {e.Message}" : ""; }
     }
 
     static List<string> Decode(ReadOnlySpan<byte> bytes)

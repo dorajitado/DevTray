@@ -41,6 +41,12 @@ public static partial class RemoteServers
           done
           return 1
         }
+        openlogs() {
+          for f in /proc/$1/fd/*; do
+            t=$(readlink "$f" 2>/dev/null) && [ -f "$t" ] && [ -r "$t" ] || continue
+            case "$f:$t" in *"/.cache/devtray/"*) ;; */fd/1:*|*/fd/2:*|*.log|*.out|*.txt|*.err) printf '%s\n' "$t";; esac
+          done
+        }
         # 등록한 폴더($2)에서 실행된 프로세스인지 함께 알려준다
         describe() {
           p=$(owner "$1"); [ -n "$p" ] && [ -r "/proc/$p/cmdline" ] || return 0
@@ -75,6 +81,8 @@ public static partial class RemoteServers
     public static List<(string Command, bool Sudo)> Steps(ServerConfig s, ServerAction action)
     {
         var verb = action.ToString().ToLowerInvariant();
+        if (s is { Kind: ServerKind.Actions, RunAs: not "", Actions: { } own })
+            return Steps(s with { RunAs = "", Actions = own with { SudoStart = true, SudoStop = true, SudoRestart = true } }, action);
         if (s is { Kind: ServerKind.Actions, Actions: { } a })
             return action switch
             {
@@ -92,7 +100,7 @@ public static partial class RemoteServers
     }
 
     public static bool NeedsSudo(ServerConfig s, ServerAction action) => Steps(s, action).Any(x => x.Sudo);
-    public static string Preview(ServerConfig s, ServerAction action) => string.Join("\n", Steps(s, action).Select(x => (x.Sudo ? "sudo " : "") + x.Command));
+    public static string Preview(ServerConfig s, ServerAction action) => string.Join("\n", Steps(s, action).Select(x => (x.Sudo ? s.RunAs != "" ? $"sudo -u {s.RunAs} " : "sudo " : "") + x.Command));
 
     /// <param name="found">함께 끌, DevTray가 켜지 않은 프로세스.</param>
     /// <param name="sudoPassword">null이면 비밀번호 없이 허용된 명령인지 먼저 시도한다.</param>
@@ -106,6 +114,8 @@ public static partial class RemoteServers
             var (command, sudo) = steps[i];
             var launch = s.Kind == ServerKind.Command && (action == ServerAction.Start || action == ServerAction.Restart && i == 1);
             var withPassword = sudo && sudoPassword is not null;
+            // 전용 계정으로 실행할 때는 그 계정의 로그인 환경(JAVA_HOME 등)과 폴더 권한을 쓴다.
+            if (s.RunAs != "") command = $"-H -u {s.RunAs} -- $(command -v bash || command -v sh) -lc {Quote($"cd {Folder(s.Folder)} || exit 1\n{command}")}";
             var line = sudo ? (withPassword ? "LC_MESSAGES=C sudo -k -S -p '' " : "LC_MESSAGES=C sudo -n ") + command : command;
             var (code, text) = shell.Run(launch ? LaunchScript(s) : s.Kind == ServerKind.Command ? StopScript(s, found) : ActionScript(s, line, withPassword), withPassword ? sudoPassword : null, ActionSeconds + 10);
             if (launch && text.Contains("@no-linger")) (noLinger, text) = (true, text.Replace("@no-linger\n", ""));
@@ -116,7 +126,7 @@ public static partial class RemoteServers
                 if (!withPassword && PasswordRequired().IsMatch(text)) return new(code, output.ToString(), SudoState.NeedsPassword, i);
                 if (withPassword && PasswordRejected().IsMatch(text)) return new(code, output.ToString(), SudoState.WrongPassword, i);
             }
-            if (code is 124 or 137) output.Append($"\n{ActionSeconds}초 안에 끝나지 않아 멈췄습니다: {command}\n");
+            if (code is 124 or 137) output.Append($"\n{ActionSeconds}초 안에 끝나지 않아 멈췄습니다: {steps[i].Command}\n");
             if (code != 0) return new(code, output.ToString(), Step: i);
         }
         return new(0, output.ToString(), NoLinger: noLinger);
@@ -129,7 +139,7 @@ public static partial class RemoteServers
     // 스크립트가 띄운 서버가 출력을 물려받으면 SSH 채널이 닫히지 않으므로 파일로 받는다.
     static string ActionScript(ServerConfig s, string command, bool keepInput) => Prologue + $"""
         o=$(mktemp) || exit 1
-        timeout -k 5 {ActionSeconds} "$SH" -lc {Quote($"cd {Folder(s.Folder)} || exit 1\n{command}")} >"$o" 2>&1{(keepInput ? "" : " </dev/null")}
+        timeout -k 5 {ActionSeconds} "$SH" -lc {Quote((s.RunAs != "" ? "" : $"cd {Folder(s.Folder)} || exit 1\n") + command)} >"$o" 2>&1{(keepInput ? "" : " </dev/null")}
         rc=$?
         tail -c 60000 "$o"
         rm -f "$o"
@@ -143,6 +153,8 @@ public static partial class RemoteServers
         {(found is null ? "exit $rc" : $"stopproc {found.Pid} {Quote(found.Started)}")}
         """;
 
+    const string PrintFourth = "{print $4}";
+
     // --remain-after-exit: 명령이 서버를 백그라운드로 띄우고 끝나도 systemd가 그 서버를 끄지 않고 계속 묶어 둔다.
     static string LaunchScript(ServerConfig s) => Prologue + Functions + $"""
         if ! command -v systemd-run >/dev/null; then echo '이 서버에는 systemd가 없습니다. 등록 방식을 동작별 명령으로 바꿔 주세요.'; exit 1; fi
@@ -153,7 +165,9 @@ public static partial class RemoteServers
         printf '%s\n' {Quote($"exec >\"$HOME/.cache/devtray/{s.Id}.log\" 2>&1\nexport PYTHONUNBUFFERED=1 NO_COLOR=1\numask 022\n{s.Command}")} >"$d/{s.Id}.sh" || exit 1
         systemctl --user stop {Unit(s)} 2>/dev/null
         systemctl --user reset-failed {Unit(s)} 2>/dev/null
-        {(s.Port is not { } port ? ":" : $"if listeners | awk '{{{{print $4}}}}' | grep -q ':{port}$'; then echo '{port} 포트를 이미 다른 프로세스가 쓰고 있어 시작하지 않았습니다.'; describe {port} '' | sed -n 's/^cmd=//p'; exit 98; fi")}
+        for q in {string.Join(' ', s.AllPorts)}; do
+          if listeners | awk '{PrintFourth}' | grep -q ":$q\$"; then echo "$q 포트를 이미 다른 프로세스가 쓰고 있어 시작하지 않았습니다."; describe "$q" '' | sed -n 's/^cmd=//p'; exit 98; fi
+        done
         loginctl enable-linger >/dev/null 2>&1
         systemd-run --user --quiet --remain-after-exit --unit={Unit(s)} -p WorkingDirectory="$PWD" -- "$SH" -l "$d/{s.Id}.sh" 2>&1 || exit 1
         [ "$(loginctl show-user "$(id -un)" -p Linger 2>/dev/null)" = Linger=yes ] || echo @no-linger
@@ -172,16 +186,16 @@ public static partial class RemoteServers
         {
             var s = servers[i];
             sb.Append($"echo '@@{i}'\n");
-            if (s.Port is { } port) sb.Append($"case \"$L\" in *' {port} '*) echo port=1;; esac\n");
+            foreach (var port in s.AllPorts) sb.Append($"case \"$L\" in *' {port} '*) echo open={port};; esac\n");
             if (s.Kind != ServerKind.Actions)
                 sb.Append($"{Systemctl(s)} show {Quote(Unit(s))} -p LoadState -p ActiveState -p SubState -p ExecMainStatus 2>&1\n");
             if (s.Kind == ServerKind.Command)
             {
                 sb.Append($"[ -n \"$(members \"$(group {Unit(s)})\")\" ] && echo alive=1\n");
-                if (s.Port is { } used) sb.Append($"case \"$L\" in *' {used} '*) describe {used} \"$(cd {Folder(s.Folder)} 2>/dev/null && pwd -P)\";; esac\n");
+                if (s.Port is not null) sb.Append($"for q in {string.Join(' ', s.AllPorts)}; do case \"$L\" in *\" $q \"*) describe \"$q\" \"$(cd {Folder(s.Folder)} 2>/dev/null && pwd -P)\"; break;; esac; done\n");
             }
             else if (s.Kind == ServerKind.Actions && s.Port is null)
-                sb.Append($"timeout -k 2 5 \"$SH\" -lc {Quote($"cd {Folder(s.Folder)} || exit 1\n{(s.Actions!.SudoStatus ? "LC_MESSAGES=C sudo -n " : "")}{s.Actions.Status}")} >/dev/null 2>&1 </dev/null; echo rc=$?\n");
+                sb.Append((s.RunAs == "" ? "" : $"sudo -n -u {s.RunAs} true 2>/dev/null || echo nosudo=1\n") + $"timeout -k 2 5 {(s.RunAs == "" ? "" : $"sudo -n -H -u {s.RunAs} -- ")}\"$SH\" -lc {Quote($"cd {Folder(s.Folder)} || exit 1\n{(s.Actions!.SudoStatus ? "LC_MESSAGES=C sudo -n " : "")}{s.Actions.Status}")} >/dev/null 2>&1 </dev/null; echo rc=$?\n");
         }
         var (_, text) = shell.Run(sb.ToString());
         var parts = Regex.Split(text.Replace("\r", ""), @"^@@(\d+)\n", RegexOptions.Multiline);
@@ -193,9 +207,10 @@ public static partial class RemoteServers
     static ServerView Parse(ServerConfig s, string text)
     {
         var v = text.Split('\n').Select(l => l.Split('=', 2)).Where(p => p.Length == 2).GroupBy(p => p[0]).ToDictionary(g => g.Key, g => g.First()[1]);
-        var listening = v.ContainsKey("port");
-        IReadOnlyList<int> ports = listening ? [s.Port!.Value] : [];
+        IReadOnlyList<int> ports = text.Split('\n').Where(l => l.StartsWith("open=")).Select(l => int.Parse(l[5..])).ToList();
+        var listening = ports.Count > 0;
         ServerView View(ServerStatus status, int exit = 0, string? note = null) => new(new(status, ExitCode: exit), ports, null, note);
+        if (s.Kind == ServerKind.Actions && s.Port is null && v.ContainsKey("nosudo")) return View(ServerStatus.Stopped, note: "확인 불가");
         if (s.Kind == ServerKind.Actions)
             return View(s.Port is not null ? listening ? ServerStatus.Running : ServerStatus.Stopped : v.GetValueOrDefault("rc") == "0" ? ServerStatus.Running : ServerStatus.Stopped);
         if (!v.TryGetValue("ActiveState", out var active)) return View(ServerStatus.Stopped, note: "확인 불가");
@@ -217,32 +232,80 @@ public static partial class RemoteServers
         };
     }
 
-    /// <summary>로그의 마지막 부분. 볼 로그가 등록되지 않았으면 null.</summary>
-    public static string? ReadLog(IRemoteShell shell, ServerConfig s, ServerView? view = null)
+    /// <summary>로그의 마지막 부분. 볼 로그를 찾지 못했으면 null.</summary>
+    /// <param name="source">null이면 등록한 첫 로그. 없으면 자동으로 찾는다.</param>
+    public static string? ReadLog(IRemoteShell shell, ServerConfig s, ServerView? view = null, LogSource? source = null)
     {
-        var log = s.Actions?.Log ?? "";
-        if (s.Kind == ServerKind.Actions && log == "") return null;
-        var read = s.Kind switch
+        source ??= s.LogSources.FirstOrDefault() ?? LogSource.Auto;
+        var read = source.Path != "" ? FileLog(s, source.Path) : s.Kind switch
         {
             ServerKind.Command => CommandLog(s, view),
             ServerKind.Systemd => $"journalctl {(s.Sudo ? "" : "--user ")}-u {Quote(s.Command)} -n 300 --no-pager 2>&1",
-            _ => $"cd {Folder(s.Folder)} || exit 1\nif [ -f {Folder(log)} ]; then tail -n 300 {Folder(log)} 2>&1; else timeout -k 2 5 \"$SH\" -lc {Quote(log)} 2>&1 | tail -n 300; fi",
+            _ => s.Port is null ? "" : $"pids=\"{Owners(s)}\"\n{FindOpen}{ShowFound}",
         };
-        return ServerManager.StripAnsi(shell.Run(Prologue + Functions + "(\n" + read + "\n) | tail -c 100000").Output.Replace("\r", ""));
+        if (read == "") return null;
+        var text = ServerManager.StripAnsi(shell.Run(AsAccount(s, "(\n" + read + "\n) | tail -c 100000")).Output.Replace("\r", ""));
+        return source.Path == "" && s.Kind == ServerKind.Actions && text.Trim() == "" ? null : text;
     }
+
+    /// <summary>서버가 열어 둔 파일과 등록한 폴더 주변의 최근 로그 파일. 새로 쓴 것부터 나온다.</summary>
+    public static List<string> FindLogs(IRemoteShell shell, ServerConfig s)
+    {
+        var folder = s.Kind == ServerKind.Systemd ? "" : $"""
+            d=$(cd {Folder(s.Folder)} 2>/dev/null && pwd -P)
+            # 스크립트는 bin에, 로그는 그 옆 logs에 있는 경우가 많다.
+            case $d in */bin|*/sbin|*/script|*/scripts) d=$(dirname "$d");; esac
+            [ -n "$d" ] && [ "$d" != / ] && timeout -k 1 8 find "$d" -maxdepth 4 \( -name node_modules -o -name .git -o -name .cache \) -prune -o -type f \( -name '*.log' -o -name '*.out' -o -name '*.log.20*' \) ! -name '*.gz' -mtime -30 -print 2>/dev/null | head -n 500 | while IFS= read -r f; do [ -r "$f" ] && printf '%s\n' "$f"; done >"$t"
+
+            """;
+        var script = $"""
+            t=$(mktemp) || exit 1
+            {folder}for p in {Owners(s)} {(s.Kind == ServerKind.Actions ? "" : $"$(members \"$({Systemctl(s)} show {Quote(Unit(s))} -p ControlGroup 2>/dev/null | sed -n 's/^ControlGroup=//p')\")")}; do openlogs "$p"; done | sort -u
+            echo @@
+            [ -s "$t" ] && tr '\n' '\000' <"$t" | xargs -0 ls -td -- 2>/dev/null | head -n 20
+            rm -f "$t"
+            """;
+        return shell.Run(AsAccount(s, script)).Output.Replace("\r", "").Split('\n').Where(l => l.StartsWith('/')).Distinct().Take(20).ToList();
+    }
+
+    /// <summary>전용 계정을 비밀번호 없이 쓸 수 있으면 그 계정으로, 아니면 접속한 계정으로 읽는다.</summary>
+    static string AsAccount(ServerConfig s, string script)
+    {
+        var body = Prologue + Functions + script;
+        return s.RunAs == "" ? body : $"if sudo -n -u {s.RunAs} true 2>/dev/null; then sudo -n -H -u {s.RunAs} -- sh -c {Quote(body)}; else\n{body}\nfi";
+    }
+
+    static string Owners(ServerConfig s) => string.Join(' ', s.AllPorts.Select(p => $"$(owner {p})"));
+
+    /// <summary>* 와 ? 만 셸이 풀게 하고 나머지는 글자 그대로 넘긴다.</summary>
+    static string Glob(string path) => (path.StartsWith("~/") ? "\"$HOME\"/" : "") + Regex.Replace(path.StartsWith("~/") ? path[2..] : path, @"[^*?]+", m => Quote(m.Value));
+
+    static string FileLog(ServerConfig s, string path)
+    {
+        var glob = path.AsSpan().IndexOfAny('*', '?') >= 0;
+        return $"""
+            {(s.Kind == ServerKind.Systemd ? "" : $"cd {Folder(s.Folder)} 2>/dev/null")}
+            f={(glob ? $"$(ls -td -- {Glob(path)} 2>/dev/null | head -n 1)" : Folder(path))}
+            if [ -f "$f" ] && [ ! -r "$f" ]; then echo "읽을 권한이 없습니다: $f"
+            elif [ -f "$f" ]; then {(glob ? "echo \"[로그 파일] $f\"; " : "")}tail -n 300 "$f" 2>&1
+            else {(path.Any(char.IsWhiteSpace) ? $"timeout -k 2 5 \"$SH\" -lc {Quote(path)} 2>&1 | tail -n 300" : $"echo {Quote($"파일을 찾지 못했거나 폴더를 볼 권한이 없습니다: {path}")}")}
+            fi
+            """;
+    }
+
+    const string FindOpen = "l=''; for p in $pids; do l=$(logof \"$p\") && break; done\n";
+    const string ShowFound = "[ -z \"$l\" ] || { echo \"[로그 파일] $l\"; tail -n 300 \"$l\"; }";
 
     /// <summary>DevTray가 받은 출력에 더해, 서버가 따로 쓰는 로그 파일이 있으면 그 내용도 보여준다.</summary>
     static string CommandLog(ServerConfig s, ServerView? view)
     {
         var own = $"tail -n 300 \"$HOME/.cache/devtray/{s.Id}.log\" 2>/dev/null\n";
-        const string file = "l=''; for p in $pids; do l=$(logof \"$p\") && break; done\n";
         if (view?.Found is { } found)
-            return $"echo {Quote($"[DevTray 밖에서 켠 프로세스] PID {found.Pid} · {found.Folder}\n{found.CommandLine}")}\npids={found.Pid}\n{file}"
+            return $"echo {Quote($"[DevTray 밖에서 켠 프로세스] PID {found.Pid} · {found.Folder}\n{found.CommandLine}")}\npids={found.Pid}\n{FindOpen}"
                 + "if [ -n \"$l\" ]; then echo \"[로그 파일] $l\"; tail -n 300 \"$l\"; else echo '로그 파일을 찾지 못했습니다. 재시작하면 DevTray가 직접 켜고 로그도 보여줍니다.'; fi";
         if (view is { Running: false, Ports.Count: > 0 })
-            return own + $"echo '{s.Port} 포트를 다른 계정(root 등)이나 Docker가 쓰고 있어 어떤 프로세스인지 볼 수 없습니다. 이 서버라면 등록 방식을 동작별 명령이나 systemd 서비스로 바꿔 주세요.'";
-        return own + (s.Port is { } port ? $"pids=$(owner {port})\n" : "pids=''\n")
-            + $"m=$(members \"$(group {Unit(s)})\")\ncase \" $(echo $m) \" in *\" $pids \"*) ;; *) pids='';; esac\npids=\"$pids $m\"\n{file}"
-            + "[ -z \"$l\" ] || { echo \"[로그 파일] $l\"; tail -n 300 \"$l\"; }";
+            return own + $"echo '{view.Ports[0]} 포트를 다른 계정(root 등)이나 Docker가 쓰고 있어 어떤 프로세스인지 볼 수 없습니다. 이 서버라면 등록 방식을 동작별 명령이나 systemd 서비스로 바꿔 주세요.'";
+        // 포트를 연 프로세스를 먼저 보되, DevTray가 띄운 것만 본다.
+        return own + $"m=$(members \"$(group {Unit(s)})\")\npids=''; for p in {Owners(s)}; do case \" $(echo $m) \" in *\" $p \"*) pids=\"$pids $p\";; esac; done\npids=\"$pids $m\"\n{FindOpen}{ShowFound}";
     }
 }

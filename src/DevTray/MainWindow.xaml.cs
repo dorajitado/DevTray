@@ -66,7 +66,7 @@ public partial class MainWindow : Window
     static void OpenMenu(object sender, params (string Text, bool Enabled, Command Run, object? Parameter)[] items)
     {
         var menu = new ContextMenu { PlacementTarget = (UIElement)sender, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
-        foreach (var i in items) menu.Items.Add(new MenuItem { Header = i.Text, IsEnabled = i.Enabled, Command = i.Run, CommandParameter = i.Parameter });
+        foreach (var i in items) menu.Items.Add(new MenuItem { Header = new TextBlock { Text = i.Text }, IsEnabled = i.Enabled, Command = i.Run, CommandParameter = i.Parameter });
         menu.IsOpen = true;
     }
 
@@ -80,6 +80,15 @@ public partial class MainWindow : Window
     {
         var group = ((FrameworkElement)sender).DataContext;
         OpenMenu(sender, ("이 연결에 서버 추가", true, _servers.AddTo, group), ("연결 편집", true, _servers.EditHost, group));
+    }
+
+    async void OnFindLogs(object sender, RoutedEventArgs e)
+    {
+        var button = (UIElement)sender;
+        button.IsEnabled = false;
+        var found = await _servers.FindLogsAsync();
+        button.IsEnabled = true;
+        if (found.Count > 0) OpenMenu(sender, found.Select(p => (p, true, new Command(() => _servers.AddLog(p)), (object?)null)).ToArray());
     }
 
     void OnServerClick(object sender, System.Windows.Input.MouseButtonEventArgs e) => _servers.Select.Execute(((FrameworkElement)sender).DataContext);

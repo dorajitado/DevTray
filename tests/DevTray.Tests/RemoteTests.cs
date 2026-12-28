@@ -21,7 +21,9 @@ sealed class BashShell : IRemoteShell
         Fake("sudo", """
             if [ "$1" = -n ]; then shift; [ -f "$HOME/nopass" ] || { echo 'sudo: a password is required' >&2; exit 1; }
             else shift 4; read -r pw; [ "$pw" = "s3cret '\$x" ] || { echo 'Sorry, try again.' >&2; echo 'sudo: no password was provided' >&2; echo 'sudo: 1 incorrect password attempt' >&2; exit 1; }; fi
-            echo "root: $*" >>"$HOME/sudo.log"
+            who=root
+            while :; do case $1 in -H) shift;; -u) who=$2; shift 2;; --) shift; break;; *) break;; esac; done
+            [ "$1" = true ] || [ "$1" = sh ] || echo "$who: $*" >>"$HOME/sudo.log"
             "$@"
             """);
         Fake("systemctl", """
@@ -87,6 +89,14 @@ static class RemoteTests
                 m.Save(act);
                 using (var again = new ServerManager(dir)) { Eq(act, again.Servers[1]); Eq("deploy", again.Hosts[0].User); }
                 void Bad(ServerConfig s) { try { m.Save(s); } catch (ArgumentException) { return; } throw new Exception("accepted " + s); }
+                var more = act with { Id = "b", MorePorts = "9001,9002", Logs = "logs/a.log\n접속 로그 = /x/y_*.log", RunAs = "tomcat" };
+                m.Save(more);
+                using (var again = new ServerManager(dir)) { Eq(more, again.Servers[2]); Eq("9000,9001,9002", string.Join(",", again.Servers[2].AllPorts)); }
+                Eq("a.log|logs/a.log;접속 로그|/x/y_*.log", string.Join(";", more.LogSources.Select(l => l.Name + "|" + l.Path)));
+                Eq("docker logs --since=1h x", LogSource.Parse("docker logs --since=1h x")[0].Path);
+                Eq("/l/2026/app-*.log", LogSource.FollowDates("/l/2026/app-2026-12-28.log")); Eq("/l/s_*.log", LogSource.FollowDates("/l/s_20261228.log")); Eq("/l/app.log", LogSource.FollowDates("/l/app.log"));
+                Bad(more with { MorePorts = "70000" }); Bad(more with { RunAs = "a b" }); Bad(more with { RunAs = "-x" });
+                m.Delete("b");
                 Bad(act with { Port = null });
                 Bad(act with { Actions = act.Actions! with { Start = "a && b" } });
                 Bad(act with { Actions = act.Actions! with { Start = "sudo a" } });
@@ -178,6 +188,40 @@ static class RemoteTests
                 Eq(true, RemoteServers.Run(sh, half, ServerAction.Restart, pw, r.Step).Ok); Eq(true, See(half).Running);
                 Eq("./app.sh stop\nsudo ./app.sh start", RemoteServers.Preview(half, ServerAction.Restart));
                 Has(RemoteServers.ReadLog(sh, unit)!, "journal -u nginx.service");
+            });
+            test("remote: several ports, some open", () =>
+            {
+                var many = app with { MorePorts = "9001,9002" };
+                File.WriteAllText(At("ports"), "9000\n9002\n");
+                Eq("9000,9002", string.Join(",", See(many).Ports)); Eq(true, See(many).Running);
+                Eq(98, RemoteServers.Run(sh, cmd with { MorePorts = "9002" }, ServerAction.Start).Code);
+                File.Delete(At("ports")); Eq(false, See(many).Running); Eq(0, See(many).Ports.Count);
+            });
+            test("remote: log locations, dated files, commands and search", () =>
+            {
+                Directory.CreateDirectory(At("sol/bin")); Directory.CreateDirectory(At("sol/my logs"));
+                File.WriteAllText(At("sol/my logs/app-2026-12-27.log"), "older\n"); File.SetLastWriteTime(At("sol/my logs/app-2026-12-27.log"), DateTime.Now.AddDays(-1));
+                File.WriteAllText(At("sol/my logs/app-2026-12-28.log"), "newer\n");
+                File.WriteAllBytes(At("sol/my logs/euc.log"), [0xC7, 0xD1, 0xB1, 0xDB, 10]);
+                var sol = cmd with { Folder = "~/sol/bin", Logs = "../my logs/app-*.log" };
+                string Read(string path) => RemoteServers.ReadLog(sh, sol, null, new("x", path))!;
+                Has(RemoteServers.ReadLog(sh, sol)!, "newer"); Has(Read("~/sol/my logs/app-*.log"), "app-2026-12-28.log"); Eq("older", Read("../my logs/app-2026-12-27.log").Trim());
+                Has(Read("echo cmd-$((1+1))"), "cmd-2"); Has(Read("../none.log"), "찾지 못했"); Has(Read("../none-*.log"), "찾지 못했");
+                var found = RemoteServers.FindLogs(sh, sol);
+                Eq(3, found.Count); if (!found.Any(f => f.EndsWith("/sol/my logs/app-2026-12-28.log"))) throw new Exception(string.Join("\n", found));
+            });
+            test("remote: run as another account", () =>
+            {
+                File.Delete(At("sudo.log"));
+                var own = app with { RunAs = "tomcat" };
+                Eq("sudo -u tomcat ./app.sh stop\nsudo -u tomcat ./app.sh start", RemoteServers.Preview(own, ServerAction.Restart));
+                Eq(SudoState.NeedsPassword, RemoteServers.Run(sh, own, ServerAction.Start).Sudo);
+                Eq("확인 불가", See(own with { Port = null }).Note);
+                var r = RemoteServers.Run(sh, own, ServerAction.Start, pw); if (!r.Ok) throw new Exception(r.Output);
+                Has(File.ReadAllText(At("sudo.log")), "tomcat: "); Eq(true, See(own).Running);
+                File.WriteAllText(At("nopass"), ""); Eq(true, See(own with { Port = null }).Running); Has(RemoteServers.ReadLog(sh, own)!, "line");
+                r = RemoteServers.Run(sh, own, ServerAction.Stop); if (!r.Ok) throw new Exception(r.Output);
+                Eq(false, See(own).Running); File.Delete(At("nopass")); File.Delete(At("sudo.log"));
             });
             test("remote: many servers in one call stay separate", () =>
             {

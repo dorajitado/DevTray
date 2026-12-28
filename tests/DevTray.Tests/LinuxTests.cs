@@ -90,6 +90,36 @@ static class LinuxTests
             Do(act, ServerAction.Start); Wait(act, v => v.Running); Do(act, ServerAction.Restart); Wait(act, v => v.Running);
             Do(act, ServerAction.Stop); Wait(act, v => !v.Running);
         });
+        Test("several ports from one script, dated logs in another folder", () =>
+        {
+            Sh("""
+                mkdir -p ~/sol/bin ~/sol/logs && cd ~/sol/bin
+                printf '#!/bin/sh\ncd ../logs; for p in 8105 8106; do nohup python3 -u -m http.server $p >server-$(date +%%F).$p.log 2>&1 & done\n' >startup.sh
+                printf '#!/bin/sh\npkill -u $(id -u) -f "http.server 810[56]"\n' >shutdown.sh
+                chmod +x *.sh
+                """);
+            var sol = new ServerConfig("sol", "", "sol", "", "~/sol/bin", 8105, "ci", ServerKind.Actions, new("./startup.sh", "./shutdown.sh"), MorePorts: "8106", Logs: "../logs/server-*.8106.log");
+            Do(sol, ServerAction.Start); Wait(sol, v => v.Ports.Count == 2);
+            Sh("curl -s http://127.0.0.1:8106/ >/dev/null"); Thread.Sleep(500);
+            var log = RemoteServers.ReadLog(ssh, sol)!; True(log.Contains("GET /"), log);
+            log = RemoteServers.ReadLog(ssh, sol, See(sol), LogSource.Auto)!; True(log.Contains("[로그 파일]"), log);
+            var found = RemoteServers.FindLogs(ssh, sol); True(found.Count == 2 && found.All(f => f.Contains("/sol/logs/server-")), string.Join(",", found));
+            Sh("pkill -u $(id -u) -f 'http.server 8106'"); Wait(sol, v => v.Running && v.Ports.SequenceEqual([8105]));
+            Do(sol, ServerAction.Stop); Wait(sol, v => !v.Running);
+            True(RemoteServers.ReadLog(ssh, sol)!.Contains("GET /"), "log gone after stop");
+        });
+        Test("solution run by its own account", () =>
+        {
+            var own = new ServerConfig("own", "", "own", "", "/opt/sol", 8107, "ci", ServerKind.Actions, new("./start.sh", "./stop.sh"), Logs: "/opt/sol/private/app.log", RunAs: "solacct");
+            Do(own, ServerAction.Start); Wait(own, v => v.Ports.Count == 1);
+            var who = ssh.Run("ps -o user= -p $(pgrep -f 'http.server 8107' | head -n 1)").Output.Trim(); True(who == "solacct", who);
+            Sh("curl -s http://127.0.0.1:8107/ >/dev/null"); Thread.Sleep(500);
+            var log = RemoteServers.ReadLog(ssh, own)!; True(log.Contains("GET /"), log);
+            True(RemoteServers.FindLogs(ssh, own).Contains("/opt/sol/private/app.log"), "log not found");
+            log = RemoteServers.ReadLog(ssh, own with { RunAs = "" })!; True(log.Contains("권한"), log);
+            log = RemoteServers.ReadLog(ssh, own with { RunAs = "", Logs = "/opt/sol/secret.log" })!; True(log.Contains("읽을 권한이 없습니다"), log);
+            Do(own, ServerAction.Stop); Wait(own, v => !v.Running);
+        });
         Console.WriteLine(failed == 0 ? "ALL PASSED" : $"{failed} FAILED");
         return failed;
     }

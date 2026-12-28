@@ -116,7 +116,7 @@ public sealed class HostViewModel(HostConfig config, Action<HostConfig> save) : 
     /// <summary>읽는 도중에 다시 읽어 달라는 요청이 왔다. 끝나면 기다리지 않고 한 번 더 읽는다.</summary>
     bool _again;
 
-    public async Task<string?> PollAsync(IReadOnlyList<ServerConfig> servers, ServerConfig? log, bool force = false)
+    public async Task<string?> PollAsync(IReadOnlyList<ServerConfig> servers, ServerConfig? log, LogSource? source, bool force = false)
     {
         if (_state == LinkState.Connected && _link is { Connected: false }) { _retryAt = default; Set(LinkState.Failed, "연결이 끊겼습니다. 다시 접속합니다"); }
         if (_state == LinkState.Idle || _state == LinkState.Failed && DateTime.UtcNow >= _retryAt) await ConnectAsync();
@@ -129,7 +129,7 @@ public sealed class HostViewModel(HostConfig config, Action<HostConfig> save) : 
             var (views, text) = await Task.Run(() =>
             {
                 var seen = RemoteServers.Inspect(shell, servers);
-                return (seen, log is null ? null : RemoteServers.ReadLog(shell, log, servers.Zip(seen).FirstOrDefault(p => p.First.Id == log.Id).Second));
+                return (seen, log is null ? null : RemoteServers.ReadLog(shell, log, servers.Zip(seen).FirstOrDefault(p => p.First.Id == log.Id).Second, source));
             });
             if (generation != _generation) return null;
             Views = servers.Zip(views).ToDictionary(p => p.First.Id, p => p.Second);

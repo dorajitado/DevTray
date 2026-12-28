@@ -92,15 +92,24 @@
                   <TextBox Grid.Column="1" Text="{Binding StatusCommand, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="상태 확인 명령" ToolTip="포트가 비어 있을 때 씁니다. 종료 코드가 0이면 실행 중으로 봅니다" />
                   <CheckBox Grid.Column="2" Content="sudo" IsChecked="{Binding SudoStatus}" MinWidth="0" Margin="12,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="상태 확인 sudo" Visibility="{Binding CanSudo, Converter={StaticResource Vis}, FallbackValue=Collapsed}" />
                 </Grid>
-                <Grid Margin="0,3" Visibility="{Binding EditCommands, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
+                <Grid Margin="0,3" Visibility="{Binding EditRunAs, Converter={StaticResource Vis}, FallbackValue=Collapsed}">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
-                  <TextBlock Text="로그" VerticalAlignment="Center" />
-                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding LogSource, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="로그 위치" ToolTip="{Binding LogHint}" />
+                  <TextBlock Text="실행 계정" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding RunAs, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="실행 계정" ToolTip="예: tomcat. 비우면 접속한 계정으로 실행합니다. 적으면 sudo -u로 그 계정이 되어 실행합니다" />
                 </Grid>
                 <Grid Margin="0,3">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
-                  <TextBlock Text="포트" VerticalAlignment="Center" />
-                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="서버 포트" ToolTip="등록해 두면 실행 중인지 가장 정확하게 확인할 수 있습니다" />
+                  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                  <TextBlock Text="확인할 포트" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="서버 포트" />
+                  <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="0,4,0,0" Text="서버가 켜졌는지 확인할 때 씁니다. 서버의 포트가 바뀌지는 않습니다. 여러 개면 쉼표로 나누세요" />
+                </Grid>
+                <Grid Margin="0,3">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="90" /><ColumnDefinition /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                  <TextBlock Text="로그 위치" VerticalAlignment="Top" Margin="0,7,0,0" />
+                  <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding LogSource, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" MinHeight="54" MaxHeight="120" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="로그 위치" />
+                  <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="0,4,0,0" Text="{Binding LogHint}" />
                 </Grid>
                 <DockPanel Margin="0,12,0,0">
                   <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="저장" Command="{Binding DataContext.SaveForm, ElementName=ServersPage}" AutomationProperties.Name="서버 저장" />
@@ -161,7 +170,9 @@
             <StackPanel>
               <DockPanel Margin="0,0,0,6">
                 <Button DockPanel.Dock="Right" Style="{StaticResource Icon}" Content="&#xE711;" Command="{Binding CloseLog}" AutomationProperties.Name="로그 닫기" ToolTip="로그 닫기" />
-                <TextBlock Text="{Binding LogTitle}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="로그 파일 찾기" Click="OnFindLogs" ToolTip="서버가 쓰는 로그 파일을 찾아 이 서버의 로그 위치로 저장합니다" />
+                <ComboBox DockPanel.Dock="Right" Width="220" Height="32" ItemsSource="{Binding LogChoices}" SelectedItem="{Binding LogChoice}" DisplayMemberPath="Name" AutomationProperties.Name="볼 로그" Visibility="{Binding HasLogChoices, Converter={StaticResource Vis}}" />
+                <TextBlock Text="{Binding LogTitle}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
               </DockPanel>
               <TextBox x:Name="ServerLog" Text="{Binding Log, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" Height="180" TextWrapping="Wrap" VerticalContentAlignment="Top"
                        VerticalScrollBarVisibility="Auto" FontFamily="Cascadia Mono, Consolas, Malgun Gothic" FontSize="12" TextChanged="OnLogChanged" AutomationProperties.Name="서버 로그" />
@@ -197,7 +208,7 @@
                           <Border Style="{StaticResource Row}">
                             <StackPanel>
                             <Grid Background="Transparent" MouseLeftButtonUp="OnServerClick" ToolTip="누르면 로그를 봅니다">
-                              <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="64" /><ColumnDefinition Width="150" /><ColumnDefinition Width="36" /><ColumnDefinition Width="74" /><ColumnDefinition Width="36" /></Grid.ColumnDefinitions>
+                              <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="96" /><ColumnDefinition Width="200" /><ColumnDefinition Width="36" /><ColumnDefinition Width="74" /><ColumnDefinition Width="36" /></Grid.ColumnDefinitions>
                               <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                                 <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis">
                                   <TextBlock.Style>
@@ -216,6 +227,7 @@
                                     <Style.Triggers>
                                       <DataTrigger Binding="{Binding Running}" Value="True"><Setter Property="Foreground" Value="{DynamicResource SystemFillColorSuccessBrush}" /></DataTrigger>
                                       <DataTrigger Binding="{Binding PortTaken}" Value="True"><Setter Property="Foreground" Value="{DynamicResource SystemFillColorCautionBrush}" /></DataTrigger>
+                                      <DataTrigger Binding="{Binding Partial}" Value="True"><Setter Property="Foreground" Value="{DynamicResource SystemFillColorCautionBrush}" /></DataTrigger>
                                       <DataTrigger Binding="{Binding Failed}" Value="True"><Setter Property="Foreground" Value="{DynamicResource SystemFillColorCriticalBrush}" /></DataTrigger>
                                     </Style.Triggers>
                                   </Style>

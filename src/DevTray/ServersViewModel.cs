@@ -13,7 +13,7 @@ public sealed class ServerRow(ServerConfig config) : Observable
     bool _selected, _acting;
     ServerAction? _asking;
 
-    public ServerConfig Config => config;
+    public ServerConfig Config { get => config; set { config = value; RaiseAll(); } }
     public string Name => config.Name;
     public string Command => config.Kind switch
     {
@@ -29,6 +29,7 @@ public sealed class ServerRow(ServerConfig config) : Observable
     /// <summary>DevTray가 켜지 않은 원격 프로세스.</summary>
     public RemoteProcess? Found => _view.Found;
     public bool RemotePortTaken => Remote && config.Kind == ServerKind.Command && !Running && _view.Ports.Count > 0;
+    public int TakenPort => _view.Ports.Count > 0 ? _view.Ports[0] : 0;
     public string AskCommand => _asking == ServerAction.Stop && _view.Found is { } p ? $"PID {p.Pid} · {p.Folder}\n{p.CommandLine}" : _asking is { } a ? RemoteServers.Preview(config, a) : "";
     public string AskConfirm => _asking switch { ServerAction.Start => "시작 확인", ServerAction.Stop => "중지 확인", _ => "재시작 확인" };
     /// <summary>sudo 비밀번호를 받은 뒤 이어서 실행할 단계.</summary>
@@ -42,23 +43,32 @@ public sealed class ServerRow(ServerConfig config) : Observable
     public bool Acting { get => _acting; set { _acting = value; RaiseAll(); } }
     public bool Ready => !_acting;
     public bool Selected { get => _selected; set => Set(ref _selected, value); }
-    public bool Running => _view.Running;
+    string? _waiting;
+    /// <summary>명령은 끝났고 포트가 열리거나 닫히기를 기다리는 중.</summary>
+    public string? Waiting { get => _waiting; set { _waiting = value; RaiseAll(); } }
+    /// <summary>새 동작을 시작하면 앞선 기다림을 멈춘다.</summary>
+    public int Turn { get; set; }
+    IEnumerable<int> Closed => config.AllPorts.Except(_view.Ports);
+    /// <summary>등록한 포트 중 일부만 열려 있다.</summary>
+    public bool Partial => _view.Running && _view.Ports.Any(p => config.AllPorts.Contains(p)) && Closed.Any();
+    public bool Running => _view.Running || _waiting == ServersViewModel.Starting;
     public bool External => config is { Kind: ServerKind.Command, Host: null } && _view is { Owned: false, Running: true };
     public bool PortTaken => _view.External is { IsServer: false };
     public bool CanEdit => !_acting && (Remote || config.Kind != ServerKind.Command || !_view.Owned);
     public bool CanRestart => Running && !_acting;
     public bool NotRunning => !Running;
     public bool Failed => !Running && !PortTaken && _view.State is { Status: ServerStatus.Exited, ExitCode: not 0 };
-    public string Status => _acting ? "처리하는 중" : _view.Note ?? (External ? "실행 중 (밖에서 켬)" : PortTaken ? "포트 사용 중" : _view.State.Status switch
+    public string Status => _acting ? "처리하는 중" : _waiting ?? (Partial ? $"일부만 실행 중 · {string.Join(", ", Closed)} 안 열림" : null) ?? _view.Note ?? (External ? "실행 중 (밖에서 켬)" : PortTaken ? "포트 사용 중" : _view.State.Status switch
     {
         ServerStatus.Running => "실행 중",
         ServerStatus.Exited => Failed ? $"오류로 종료 ({_view.State.ExitCode})" : "종료됨",
         _ => "중지됨",
     });
-    public string PortText => _view.Ports.Count > 0 ? string.Join(" ", _view.Ports.Take(3).Select(p => $":{p}")) : config.Port is { } p ? $":{p}" : "";
+    public string PortText => _view.Ports.Count > 0 ? Ports(_view.Ports) : Ports(config.AllPorts);
+    static string Ports(IReadOnlyList<int> ports) => string.Join(" ", ports.Take(2).Select(p => $":{p}")) + (ports.Count > 2 ? $" +{ports.Count - 2}" : "");
     public string StatusDetail => _view.Found is { } f ? $"PID {f.Pid} · {f.Folder}\n{f.CommandLine}" : _view.External is { } e ? $"{e.Listener.Name} (PID {e.Listener.Pid})\n{e.Listener.CommandLine}" : Status;
     public string? LogNote => External ? "DevTray 밖에서 켠 서버라 로그를 볼 수 없습니다. 재시작하면 DevTray가 직접 켜고 로그도 보여줍니다."
-        : PortTaken ? $"{Config.Port} 포트를 다른 프로그램이 쓰고 있습니다: {_view.External!.Listener.Name} (PID {_view.External.Listener.Pid})" : null;
+        : PortTaken ? $"{_view.External!.Listener.Port} 포트를 다른 프로그램이 쓰고 있습니다: {_view.External!.Listener.Name} (PID {_view.External.Listener.Pid})" : null;
     public string StartLabel => $"{Name} 시작";
     public string StopLabel => $"{Name} 중지";
     public string RestartLabel => $"{Name} 재시작";
@@ -116,10 +126,13 @@ public sealed class ServerForm : Observable
     bool _details;
     public bool ShowDetails { get => _details; set { _details = value; RaiseAll(); } }
     public bool EditCommands => IsActions && _details;
-    public string DetailsText => Remote ? "명령별로 고치기, sudo 설정" : "명령별로 고치기";
-    public bool CanSudo => Remote && IsActions;
+    public string DetailsText => Remote ? "명령별로 고치기, 실행 계정, sudo" : "명령별로 고치기";
+    public bool CanSudo => Remote && IsActions && RunAs.Trim() == "";
+    string _runAs = "";
+    public string RunAs { get => _runAs; set { _runAs = value; Raise(nameof(CanSudo)); } }
+    public bool EditRunAs => EditCommands && Remote;
     public string FolderHint => Remote ? "예: /home/deploy/myapp 또는 ~/myapp. 비우면 홈 폴더입니다" : "";
-    public string LogHint => Remote ? "파일 경로나 명령. 비우면 마지막 실행 결과를 보여줍니다" : "로그 파일 경로. 비우면 마지막 실행 결과를 보여줍니다";
+    public string LogHint => "비우면 자동으로 찾습니다. 여러 개면 한 줄에 하나씩, 날짜가 바뀌는 이름은 *로 적으세요.\n예: 접속 로그 = " + (Remote ? "/logs/app/access_*.log" : @"logs\access-*.log");
     string _script = "";
     /// <summary>스크립트 이름을 바꾸면 네 가지 명령을 채운다. 채운 뒤 따로 고칠 수 있다.</summary>
     public string Script
@@ -151,10 +164,10 @@ public sealed class ServerForm : Observable
         var a = c?.Actions;
         var f = new ServerForm
         {
-            Id = c?.Id, Places = places, Project = c?.Project ?? "", Name = c?.Name ?? "", Folder = c?.Folder ?? "", Port = c?.Port?.ToString() ?? "",
+            Id = c?.Id, Places = places, Project = c?.Project ?? "", Name = c?.Name ?? "", Folder = c?.Folder ?? "", Port = c is null ? "" : string.Join(", ", c.AllPorts), _runAs = c?.RunAs ?? "",
             Kind = c?.Kind ?? ServerKind.Command, Command = c?.Kind == ServerKind.Command ? c.Command : "", Service = c?.Kind == ServerKind.Systemd ? c.Command : "",
             SystemService = c is null || c.Sudo, StartCommand = a?.Start ?? "", StopCommand = a?.Stop ?? "", RestartCommand = a?.Restart ?? "",
-            StatusCommand = a?.Status ?? "", LogSource = a?.Log ?? "", SudoStart = a?.SudoStart == true, SudoStop = a?.SudoStop == true,
+            StatusCommand = a?.Status ?? "", LogSource = c is null ? "" : c.Logs != "" ? c.Logs : a?.Log ?? "", SudoStart = a?.SudoStart == true, SudoStop = a?.SudoStop == true,
             SudoRestart = a?.SudoRestart == true, SudoStatus = a?.SudoStatus == true,
         };
         f._details = a is not null;
@@ -162,10 +175,11 @@ public sealed class ServerForm : Observable
         return f;
     }
 
-    public ServerConfig Build(string id, int? port) => new(id, Remote ? "" : Project.Trim(), Name.Trim(),
-        IsCommand ? Command.Trim() : IsSystemd ? Service.Trim() : "", IsSystemd ? "" : Folder.Trim().Trim('"'), port, _place?.Host, Kind,
-        IsActions ? new(StartCommand.Trim(), StopCommand.Trim(), RestartCommand.Trim(), StatusCommand.Trim(), LogSource.Trim(),
-            Remote && SudoStart, Remote && SudoStop, Remote && SudoRestart, Remote && SudoStatus) : null, IsSystemd && SystemService);
+    public ServerConfig Build(string id, IReadOnlyList<int> ports) => new(id, Remote ? "" : Project.Trim(), Name.Trim(),
+        IsCommand ? Command.Trim() : IsSystemd ? Service.Trim() : "", IsSystemd ? "" : Folder.Trim().Trim('"'), ports.Count > 0 ? ports[0] : null, _place?.Host, Kind,
+        IsActions ? new(StartCommand.Trim(), StopCommand.Trim(), RestartCommand.Trim(), StatusCommand.Trim(), "",
+            CanSudo && SudoStart, CanSudo && SudoStop, CanSudo && SudoRestart, CanSudo && SudoStatus) : null, IsSystemd && SystemService,
+        string.Join(",", ports.Skip(1)), string.Join('\n', LogSource.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)), Remote && IsActions ? RunAs.Trim() : "");
 
     /// <summary>폴더 이름과 package.json을 보고 비어 있는 칸만 채운다.</summary>
     public void UseFolder(string folder)
@@ -194,6 +208,7 @@ public sealed class ServerForm : Observable
 
 public sealed class ServersViewModel : Observable
 {
+    public const string Starting = "시작하는 중", Stopping = "중지하는 중";
     readonly ServerManager _manager;
     ServerRow? _selected;
     ServerForm? _form;
@@ -282,6 +297,46 @@ public sealed class ServersViewModel : Observable
     public ServerManager Manager => _manager;
     public string Message { get => _message; set => Set(ref _message, value); }
     public string Log { get => _log; private set => Set(ref _log, value); }
+    LogSource _source = LogSource.Auto;
+    /// <summary>골라 볼 수 있는 로그. 등록한 것 다음에 자동으로 찾은 것이 온다.</summary>
+    public List<LogSource> LogChoices { get; private set; } = [LogSource.Auto];
+    public bool HasLogChoices => LogChoices.Count > 1;
+    public LogSource? LogChoice
+    {
+        get => _source;
+        set { if (value is null || value == _source) return; _source = value; Raise(nameof(LogChoice)); ShowLog(); }
+    }
+
+    /// <summary>로그 파일 후보를 찾는다. 고르면 AddLog로 등록한다.</summary>
+    public async Task<List<string>> FindLogsAsync()
+    {
+        if (_selected is not { } row) return [];
+        try
+        {
+            Message = "로그 파일을 찾는 중";
+            var c = row.Config;
+            var shell = c.Host is null ? null : _hosts[c.Host].Shell ?? throw new InvalidOperationException("원격 서버에 연결되어 있지 않습니다");
+            var found = await Task.Run(() => shell is null ? ServerManager.FindLogs(c) : RemoteServers.FindLogs(shell, c));
+            Message = found.Count > 0 ? "" : "로그 파일을 찾지 못했습니다. 편집에서 로그 위치를 직접 입력해 주세요";
+            return found;
+        }
+        catch (Exception e) { Message = $"로그 파일을 찾지 못했습니다: {e.Message}"; return []; }
+    }
+
+    public void AddLog(string path)
+    {
+        if (_selected is not { } row) return;
+        path = LogSource.FollowDates(path);
+        var c = _manager.Servers.First(s => s.Id == row.Config.Id);
+        var old = c.Logs != "" ? c.Logs : c.Actions?.Log ?? "";
+        if (!c.LogSources.Any(l => l.Path == path))
+            try { _manager.Save(c with { Logs = old == "" ? path : $"{old}\n{path}", Actions = c.Actions is { } a ? a with { Log = "" } : null }); }
+            catch (Exception e) { Message = e.Message; return; }
+        Rebuild(c.Id);
+        LogChoice = LogChoices.First(l => l.Path == path);
+        Message = "이 서버의 로그 위치로 저장했습니다. 편집에서 바꿀 수 있습니다";
+    }
+
     public string LogTitle => _selected is null ? "" : $"{_selected.Name} 로그";
     public bool HasSelection => _selected is not null;
     public bool IsEmpty => _manager.Servers.Count == 0 && _hosts.Count == 0;
@@ -296,11 +351,14 @@ public sealed class ServersViewModel : Observable
         select ??= _selected?.Config.Id;
         foreach (var gone in _hosts.Keys.Except(_manager.Hosts.Select(h => h.Id)).ToList()) { _hosts[gone].Disconnect(); _hosts.Remove(gone); }
         foreach (var h in _manager.Hosts) if (!_hosts.ContainsKey(h.Id)) _hosts[h.Id] = new(h, _manager.SaveHost);
+        // 시작을 기다리는 중에 설정을 바꿔도 상태가 이어지게 행을 다시 쓴다.
+        var rows = Rows.ToDictionary(r => r.Config.Id);
+        ServerRow Reuse(ServerConfig s) { if (!rows.TryGetValue(s.Id, out var r)) return new(s); r.Config = s; return r; }
         Groups.Clear();
         foreach (var g in _manager.Servers.Where(s => s.Host is null).GroupBy(s => s.Project == "" ? "기타" : s.Project))
-            Groups.Add(new(g.Key, g.Select(s => new ServerRow(s)).ToList()));
+            Groups.Add(new(g.Key, g.Select(Reuse).ToList()));
         foreach (var h in _hosts.Values)
-            Groups.Add(new(h.Config.Name, _manager.Servers.Where(s => s.Host == h.Config.Id).Select(s => new ServerRow(s)).ToList(), h));
+            Groups.Add(new(h.Config.Name, _manager.Servers.Where(s => s.Host == h.Config.Id).Select(Reuse).ToList(), h));
         Raise(nameof(IsEmpty));
         SelectRow(Rows.FirstOrDefault(r => r.Config.Id == select));
         _ = RefreshAsync();
@@ -311,11 +369,21 @@ public sealed class ServersViewModel : Observable
         if (_selected is not null) _selected.Selected = false;
         _selected = row;
         if (row is not null) row.Selected = true;
-        Log = row is null ? "" : row.Remote ? _outputs.GetValueOrDefault(row.Config.Id, "로그를 불러오는 중…") : row.LogNote ?? _manager.ReadLog(row.Config);
-        if (row is { Remote: true }) _ = PollAsync(row.Config.Host!, true);
-        Raise(nameof(LogTitle));
-        Raise(nameof(HasSelection));
+        LogChoices = row is null ? [LogSource.Auto] : [.. row.Config.LogSources, LogSource.Auto];
+        _source = LogChoices.Contains(_source) && _source.Path != "" ? _source : LogChoices[0];
+        foreach (var n in new[] { nameof(LogTitle), nameof(HasSelection), nameof(LogChoices), nameof(HasLogChoices), nameof(LogChoice) }) Raise(n);
+        ShowLog();
     }
+
+    void ShowLog()
+    {
+        if (_selected is not { } row) { Log = ""; return; }
+        Log = row.Remote ? _source.Path == "" ? _outputs.GetValueOrDefault(row.Config.Id, Loading) : Loading : LocalNote(row) ?? _manager.ReadLog(row.Config, _source);
+        if (row.Remote) _ = PollAsync(row.Config.Host!, true);
+    }
+
+    const string Loading = "로그를 불러오는 중…";
+    string? LocalNote(ServerRow row) => _source.Path == "" ? row.LogNote : null;
 
     public async Task RefreshAsync()
     {
@@ -326,11 +394,12 @@ public sealed class ServersViewModel : Observable
             foreach (var id in _hosts.Keys.ToList()) _ = PollAsync(id, false);
             var rows = Rows.Where(r => !r.Remote).ToList();
             var selected = _selected is { Remote: false } ? _selected : null;
+            var source = _source;
             var (views, log) = await Task.Run(() =>
-                (_manager.Inspect(rows.Select(r => r.Config).ToList()), selected is null ? "" : _manager.ReadLog(selected.Config)));
+                (_manager.Inspect(rows.Select(r => r.Config).ToList()), selected is null ? "" : _manager.ReadLog(selected.Config, source)));
             for (var i = 0; i < rows.Count; i++) rows[i].Update(views[i]);
             foreach (var g in Groups) g.Update();
-            if (selected is not null && selected == _selected) Log = selected.LogNote ?? log;
+            if (selected is not null && selected == _selected && source == _source) Log = LocalNote(selected) ?? log;
         }
         catch (Exception e) { Message = $"상태를 읽지 못했습니다: {e.Message}"; }
         finally { _refreshing = false; }
@@ -342,10 +411,14 @@ public sealed class ServersViewModel : Observable
         if (!_hosts.TryGetValue(id, out var host)) return;
         var configs = _manager.Servers.Where(s => s.Host == id).ToList();
         var selected = _selected is { Remote: true } r && r.Config.Host == id ? r : null;
-        var log = await host.PollAsync(configs, selected?.Config, force);
+        var source = _source;
+        var log = await host.PollAsync(configs, selected?.Config, source, force);
         foreach (var row in Rows.Where(x => x.Config.Host == id))
             row.Update(host.Views.GetValueOrDefault(row.Config.Id) ?? new(new(ServerStatus.Stopped), [], null, host.Connected ? "확인하는 중" : "연결 안 됨"));
-        if (selected is not null && selected == _selected && host.Connected && log is not null) Log = log;
+        if (selected is null || selected != _selected || source != _source || !host.Connected) return;
+        var output = source.Path == "" ? _outputs.GetValueOrDefault(selected.Config.Id, "").TrimEnd() : "";
+        if (log is not null) Log = output == "" ? log : $"{output}\n{log}";
+        else if (Log == Loading && host.Views.ContainsKey(selected.Config.Id)) Log = output;
     }
 
     public async Task ActAsync(ServerRow row, ServerAction action)
@@ -362,10 +435,10 @@ public sealed class ServersViewModel : Observable
         else if (action == ServerAction.Start && row.RemotePortTaken)
         {
             SelectRow(row);
-            if (row.Found is not null) row.Ask(ServerAction.Stop, $"{c.Port} 포트를 다른 폴더에서 켠 프로세스가 쓰고 있습니다. 끄면 다시 시작할 수 있습니다", false);
-            else Message = $"{row.Name}: {c.Port} 포트를 다른 계정(root 등)이나 Docker가 쓰고 있어 여기서는 끌 수 없습니다";
+            if (row.Found is not null) row.Ask(ServerAction.Stop, $"{row.TakenPort} 포트를 다른 폴더에서 켠 프로세스가 쓰고 있습니다. 끄면 다시 시작할 수 있습니다", false);
+            else Message = $"{row.Name}: {row.TakenPort} 포트를 다른 계정(root 등)이나 Docker가 쓰고 있어 여기서는 끌 수 없습니다";
         }
-        else if (c.Host is not null && RemoteServers.NeedsSudo(c, action)) row.Ask(action, $"{_hosts[c.Host].Config.Name}에서 관리자 권한으로 실행합니다", false);
+        else if (c.Host is not null && RemoteServers.NeedsSudo(c, action)) row.Ask(action, $"{_hosts[c.Host].Config.Name}에서 {(c.RunAs != "" ? c.RunAs + " 계정으로" : "관리자 권한으로")} 실행합니다", false);
         else await RunAsync(row, action, null, 0);
     }
 
@@ -385,6 +458,8 @@ public sealed class ServersViewModel : Observable
         var host = c.Host is null ? null : _hosts[c.Host];
         if (host is { Shell: null }) { Message = $"{host.Config.Name}에 연결되어 있지 않습니다"; return; }
         var verb = action switch { ServerAction.Start => "시작", ServerAction.Stop => "중지", _ => "재시작" };
+        var turn = ++row.Turn;
+        row.Waiting = null;
         row.Acting = true;
         if (action != ServerAction.Stop) SelectRow(row);
         Message = $"{row.Name}: {verb}하는 중";
@@ -402,22 +477,35 @@ public sealed class ServersViewModel : Observable
                 Message = "";
                 return;
             }
-            if (!result.Ok) { Message = $"{row.Name}: {verb}하지 못했습니다 (코드 {result.Code})"; return; }
+            if (!result.Ok)
+            {
+                Message = $"{row.Name}: {verb}하지 못했습니다 (코드 {result.Code})";
+                if (row == _selected) LogChoice = LogSource.Auto;
+                return;
+            }
             // 명령이 성공해도 서버가 떴다고 볼 수는 없어 실제 상태를 다시 확인한다.
             var want = action != ServerAction.Stop;
+            // 솔루션은 뜨는 데 몇 분 걸리기도 한다. 기다리는 동안에도 중지는 누를 수 있다.
+            row.Waiting = want ? Starting : Stopping;
+            row.Acting = false;
             var reached = false;
-            for (var i = 0; i < 10 && !reached; i++)
+            var last = new ServerView(new(ServerStatus.Stopped), [], null);
+            for (var until = DateTime.UtcNow.AddSeconds(c.Port is null ? 10 : want ? 180 : 90); !reached && DateTime.UtcNow < until; await Task.Delay(reached ? 0 : 1500))
             {
-                if (i > 0) await Task.Delay(1000);
-                reached = await Task.Run(() => shell is null ? _manager.Inspect([c])[0] : RemoteServers.Inspect(shell, [c])[0]) is { } v && v.Running == want;
+                last = await Task.Run(() => shell is null ? _manager.Inspect([c])[0] : RemoteServers.Inspect(shell, [c])[0]);
+                if (turn != row.Turn) return;
+                reached = want ? last.Running && c.AllPorts.All(last.Ports.Contains) : !last.Running && !c.AllPorts.Any(last.Ports.Contains);
+                if (want && last.State.Status == ServerStatus.Exited) break;
             }
-            Message = reached ? $"{row.Name}: {verb}했습니다" : $"{row.Name}: {verb} 명령은 끝났지만 {(want ? "실행 중인 것이" : "중지된 것이")} 확인되지 않습니다. 로그를 확인해 주세요";
+            if (turn != row.Turn) return;
+            var left = want ? c.AllPorts.Except(last.Ports).ToList() : c.AllPorts.Intersect(last.Ports).ToList();
+            Message = reached ? $"{row.Name}: {verb}했습니다" : $"{row.Name}: {verb} 명령은 끝났지만 {(left.Count > 0 ? $"{string.Join(", ", left)} 포트가 {(want ? "열리지 않았습니다" : "아직 열려 있습니다")}" : want ? "실행 중인 것이 확인되지 않습니다" : "중지된 것이 확인되지 않습니다")}. 로그를 확인해 주세요";
             if (result.NoLinger) Message += $"\nDevTray 연결이 끊기면 이 서버도 꺼질 수 있습니다. 원격 서버에서 한 번만 실행해 주세요: sudo loginctl enable-linger {host!.Config.User}";
         }
         catch (Exception e) { Message = $"{row.Name}: {e.Message}"; }
         finally
         {
-            row.Acting = false;
+            if (turn == row.Turn) { row.Waiting = null; row.Acting = false; }
             if (host is not null) await PollAsync(host.Config.Id, true);
             await RefreshAsync();
         }
@@ -493,7 +581,7 @@ public sealed class ServersViewModel : Observable
                 if (await Task.Run(() => ServerManager.PortConflict(s)) is { } used)
                 {
                     SetConflict((s, used));
-                    problems.Add($"{s.Name}: {s.Port} 포트를 {used.Name}이(가) 쓰고 있습니다" + (used.ProtectedReason is { } reason ? $" (보호됨 · {reason})" : ""));
+                    problems.Add($"{s.Name}: {used.Port} 포트를 {used.Name}이(가) 쓰고 있습니다" + (used.ProtectedReason is { } reason ? $" (보호됨 · {reason})" : ""));
                     continue;
                 }
                 await Task.Run(() => _manager.Start(s));
@@ -540,14 +628,11 @@ public sealed class ServersViewModel : Observable
     void SubmitForm()
     {
         if (Form is not { } f) return;
-        int? port = null;
-        if (f.Port.Trim() != "")
-        {
-            if (!int.TryParse(f.Port, out var n)) { f.Fail("포트는 숫자로 입력해 주세요"); return; }
-            port = n;
-        }
+        var typed = f.Port.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries).Distinct().ToList();
+        var ports = typed.Select(p => int.TryParse(p, out var n) ? n : 0).ToList();
+        if (ports.Contains(0) || ports.Count > 10) { f.Fail("포트는 숫자로 입력하고 여러 개면 쉼표로 나눠 주세요. 예: 8080, 8443"); return; }
         var id = f.Id ?? Guid.NewGuid().ToString("N");
-        try { _manager.Save(f.Build(id, port)); }
+        try { _manager.Save(f.Build(id, ports)); }
         catch (Exception e) { if (f.IsActions && f.Script == "") f.ShowDetails = true; f.Fail(e.Message); return; }
         Form = null;
         Message = "저장했습니다";
