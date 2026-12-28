@@ -6,7 +6,10 @@ on:
 permissions:
   contents: write
 jobs:
+  linux:
+    uses: ./.github/workflows/linux.yml
   release:
+    needs: linux
     runs-on: windows-latest
     timeout-minutes: 20
     steps:

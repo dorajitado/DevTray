@@ -15,7 +15,7 @@ sealed class BashShell : IRemoteShell
         void Fake(string name, string body) => File.WriteAllText(Path.Combine(Home, "bin", name), "#!/bin/bash\n" + body.Replace("\r", "") + "\n");
         Directory.CreateDirectory(Path.Combine(Home, "bin"));
         File.WriteAllText(Path.Combine(Home, ".bash_profile"), "export PATH=\"$HOME/bin:$PATH\"\n");
-        Fake("ss", "[ -f \"$HOME/ports\" ] && while read p; do echo \"LISTEN 0 128 0.0.0.0:$p 0.0.0.0:*\"; done <\"$HOME/ports\"; exit 0");
+        Fake("ss", "[ -f \"$HOME/ports\" ] && while read p i; do echo \"LISTEN 0 128 0.0.0.0:$p 0.0.0.0:* ${i:+users:((\\\"x\\\",pid=$i,fd=3))}\"; done <\"$HOME/ports\"; exit 0");
         Fake("loginctl", "[ \"$1\" = show-user ] && echo Linger=no; exit 0");
         Fake("journalctl", "echo \"journal $*\"");
         Fake("sudo", """
@@ -143,6 +143,24 @@ static class RemoteTests
                 Eq(true, RemoteServers.Run(sh, cmd, ServerAction.Stop).Ok); Eq(false, See(cmd).Running);
                 File.WriteAllText(At("user-devtray-one.service"), "failed\n"); Eq(new ServerState(ServerStatus.Exited, ExitCode: 3), See(cmd).State);
                 Eq(false, RemoteServers.Run(sh, cmd with { Folder = "/no/such" }, ServerAction.Start).Ok);
+            });
+            test("remote: server started outside is matched by folder, shows its log file and stops as a group", () =>
+            {
+                File.WriteAllText(At("my app's/bg.sh"), "echo \"8000 $$\" >\"$HOME/ports\"\necho from-own-file\nsleep 40\necho never\n");
+                var (code, text) = sh.Run($"cd ~/\"my app's\" && (set -m; sh ./bg.sh >srv.out 2>&1 </dev/null &); sleep 1.5; cat ~/ports");
+                Eq(0, code);
+                var v = See(cmd);
+                if (v.Found is not { } f) throw new Exception("not found: " + text);
+                Eq(true, f.IsServer); Eq(true, v.Running); Eq(false, v.Owned); Has(f.CommandLine, "bg.sh");
+                Has(RemoteServers.ReadLog(sh, cmd, v)!, "from-own-file");
+                Eq(false, See(cmd with { Folder = "~/bin" }).Running); Eq(f.Pid, See(cmd with { Folder = "~/bin" }).Found!.Pid);
+                Eq(98, RemoteServers.Run(sh, cmd, ServerAction.Start).Code);
+                Eq(true, RemoteServers.Run(sh, cmd, ServerAction.Stop, found: f with { Started = "1" }).Ok); Eq(f.Pid, See(cmd).Found!.Pid);
+                var r = RemoteServers.Run(sh, cmd, ServerAction.Stop, found: f); if (!r.Ok) throw new Exception(r.Output);
+                if (sh.Run($"kill -0 {f.Pid} 2>/dev/null").Code == 0) throw new Exception("still alive");
+                File.WriteAllText(At("ports"), "8000\n");
+                v = See(cmd); Eq("포트 사용 중", v.Note); Eq(null, v.Found); Has(RemoteServers.ReadLog(sh, cmd, v)!, "Docker");
+                File.Delete(At("ports"));
             });
             test("remote: sudo asks only when needed, resumes at step, password stays off command line", () =>
             {

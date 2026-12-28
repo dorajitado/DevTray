@@ -22,6 +22,8 @@ if (args is ["print"])
 }
 if (args is ["stdin"]) { Console.In.ReadToEnd(); Console.WriteLine("stdin-ended"); return 0; }
 
+if (args is ["linux", var account]) return LinuxTests.Run(account, Environment.GetEnvironmentVariable("DEVTRAY_CI_PASSWORD")!);
+
 var failed = 0;
 var only = args is ["only", var part] ? part : null;
 void Test(string name, Action body)

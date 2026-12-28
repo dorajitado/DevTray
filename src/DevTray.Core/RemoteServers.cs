@@ -24,6 +24,47 @@ public static partial class RemoteServers
 
         """;
 
+    // 포트를 쓰는 프로세스를 찾고 끄는 함수. 다른 계정의 프로세스는 PID가 보이지 않는다.
+    const string Functions = """
+        listeners() { ss -ltnp 2>/dev/null || netstat -ltnp 2>/dev/null; }
+        owner() { listeners | awk -v p=":$1" 'substr($4, length($4) - length(p) + 1) == p' | grep -oE 'pid=[0-9]+|[0-9]+/' | head -n 1 | tr -dc 0-9; }
+        # 상태 그룹 세션 터미널 시작시각
+        stat() { sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '{print $1, $3, $4, $5, $20}'; }
+        alive() { set -- "$2" $(stat "$1"); [ -n "$2" ] && [ "$2" != Z ] && [ "$6" = "$1" ]; }
+        members() { for r in /sys/fs/cgroup /sys/fs/cgroup/systemd /sys/fs/cgroup/unified; do [ -n "$1" ] && cat "$r$1/cgroup.procs" 2>/dev/null; done | sort -un; }
+        group() { systemctl --user show "$1" -p ControlGroup 2>/dev/null | sed -n 's/^ControlGroup=//p'; }
+        # 로그 파일로 보이는 열린 파일: 표준 출력, 표준 오류, 그다음 *.log
+        logof() {
+          for f in "/proc/$1/fd/1" "/proc/$1/fd/2" /proc/$1/fd/*; do
+            t=$(readlink "$f" 2>/dev/null) && [ -f "$t" ] && [ -r "$t" ] || continue
+            case "$f:$t" in *"/.cache/devtray/"*) ;; */fd/1:*|*/fd/2:*|*.log) printf '%s\n' "$t"; return 0;; esac
+          done
+          return 1
+        }
+        # 등록한 폴더($2)에서 실행된 프로세스인지 함께 알려준다
+        describe() {
+          p=$(owner "$1"); [ -n "$p" ] && [ -r "/proc/$p/cmdline" ] || return 0
+          c=$(tr '\000\n' '  ' <"/proc/$p/cmdline"); w=$(readlink "/proc/$p/cwd" 2>/dev/null)
+          echo "pid=$p"; echo "started=$(stat "$p" | awk '{print $5}')"; echo "cmd=$c"; echo "cwd=$w"
+          [ -n "$2" ] || return 0
+          if [ "$2" = / ] || [ "$2" = "$(cd "$HOME" && pwd -P)" ]; then [ "$w" = "$2" ] && echo here=1; return 0; fi
+          case "$w/" in "$2"/*) echo here=1; return 0;; esac
+          case " $c" in *[\ =\"\']"$2"/*) echo here=1;; esac
+        }
+        # Ctrl+C처럼 같은 묶음을 함께 끈다. 사용자가 열어 둔 터미널의 셸은 남긴다.
+        stopproc() {
+          alive "$1" "$2" || return 0
+          set -- "$1" "$2" $(stat "$1"); t="-$4"
+          set -- "$1" "$2" "$4" "$5" $(stat "$4")
+          if [ "$3" -le 1 ] || [ "$3" = "$(stat $$ | awk '{print $2}')" ] || { [ "$3" = "$4" ] && [ "$3" != "$1" ] && [ "${8:-0}" != 0 ]; }; then t=$1; fi
+          kill -s TERM -- "$t" 2>&1 || return 1
+          n=0; while alive "$1" "$2" && [ $n -lt 20 ]; do sleep 0.5; n=$((n+1)); done
+          alive "$1" "$2" || return 0
+          kill -s KILL -- "$t" 2>&1; sleep 0.5; ! alive "$1" "$2"
+        }
+
+        """;
+
     public static string Quote(string s) => "'" + s.Replace("'", "'\\''") + "'";
 
     static string Folder(string folder) => folder is "" or "~" ? "\"$HOME\"" : folder.StartsWith("~/") ? "\"$HOME\"/" + Quote(folder[2..]) : Quote(folder);
@@ -53,8 +94,9 @@ public static partial class RemoteServers
     public static bool NeedsSudo(ServerConfig s, ServerAction action) => Steps(s, action).Any(x => x.Sudo);
     public static string Preview(ServerConfig s, ServerAction action) => string.Join("\n", Steps(s, action).Select(x => (x.Sudo ? "sudo " : "") + x.Command));
 
+    /// <param name="found">함께 끌, DevTray가 켜지 않은 프로세스.</param>
     /// <param name="sudoPassword">null이면 비밀번호 없이 허용된 명령인지 먼저 시도한다.</param>
-    public static ActionResult Run(IRemoteShell shell, ServerConfig s, ServerAction action, string? sudoPassword = null, int from = 0)
+    public static ActionResult Run(IRemoteShell shell, ServerConfig s, ServerAction action, string? sudoPassword = null, int from = 0, RemoteProcess? found = null)
     {
         var steps = Steps(s, action);
         var output = new StringBuilder();
@@ -65,7 +107,7 @@ public static partial class RemoteServers
             var launch = s.Kind == ServerKind.Command && (action == ServerAction.Start || action == ServerAction.Restart && i == 1);
             var withPassword = sudo && sudoPassword is not null;
             var line = sudo ? (withPassword ? "LC_MESSAGES=C sudo -k -S -p '' " : "LC_MESSAGES=C sudo -n ") + command : command;
-            var (code, text) = shell.Run(launch ? LaunchScript(s) : ActionScript(s, line, withPassword), withPassword ? sudoPassword : null, ActionSeconds + 10);
+            var (code, text) = shell.Run(launch ? LaunchScript(s) : s.Kind == ServerKind.Command ? StopScript(s, found) : ActionScript(s, line, withPassword), withPassword ? sudoPassword : null, ActionSeconds + 10);
             if (launch && text.Contains("@no-linger")) (noLinger, text) = (true, text.Replace("@no-linger\n", ""));
             output.Append(text);
             if (sudo && code != 0)
@@ -95,16 +137,25 @@ public static partial class RemoteServers
         """;
 
     // 명령은 파일로 넘겨 systemd가 $와 %를 바꾸지 않게 한다.
-    static string LaunchScript(ServerConfig s) => Prologue + $"""
+    static string StopScript(ServerConfig s, RemoteProcess? found) => Prologue + Functions + $"""
+        systemctl --user stop {Unit(s)} 2>&1; rc=$?
+        [ $rc = 5 ] && rc=0
+        {(found is null ? "exit $rc" : $"stopproc {found.Pid} {Quote(found.Started)}")}
+        """;
+
+    // --remain-after-exit: 명령이 서버를 백그라운드로 띄우고 끝나도 systemd가 그 서버를 끄지 않고 계속 묶어 둔다.
+    static string LaunchScript(ServerConfig s) => Prologue + Functions + $"""
         if ! command -v systemd-run >/dev/null; then echo '이 서버에는 systemd가 없습니다. 등록 방식을 동작별 명령으로 바꿔 주세요.'; exit 1; fi
         cd {Folder(s.Folder)} || exit 1
         umask 077
         d="$HOME/.cache/devtray"
         mkdir -p "$d" || exit 1
         printf '%s\n' {Quote($"exec >\"$HOME/.cache/devtray/{s.Id}.log\" 2>&1\nexport PYTHONUNBUFFERED=1 NO_COLOR=1\numask 022\n{s.Command}")} >"$d/{s.Id}.sh" || exit 1
+        systemctl --user stop {Unit(s)} 2>/dev/null
         systemctl --user reset-failed {Unit(s)} 2>/dev/null
+        {(s.Port is not { } port ? ":" : $"if listeners | awk '{{{{print $4}}}}' | grep -q ':{port}$'; then echo '{port} 포트를 이미 다른 프로세스가 쓰고 있어 시작하지 않았습니다.'; describe {port} '' | sed -n 's/^cmd=//p'; exit 98; fi")}
         loginctl enable-linger >/dev/null 2>&1
-        systemd-run --user --quiet --unit={Unit(s)} -p WorkingDirectory="$PWD" -- "$SH" -l "$d/{s.Id}.sh" 2>&1 || exit 1
+        systemd-run --user --quiet --remain-after-exit --unit={Unit(s)} -p WorkingDirectory="$PWD" -- "$SH" -l "$d/{s.Id}.sh" 2>&1 || exit 1
         [ "$(loginctl show-user "$(id -un)" -p Linger 2>/dev/null)" = Linger=yes ] || echo @no-linger
         """;
 
@@ -112,9 +163,9 @@ public static partial class RemoteServers
     public static List<ServerView> Inspect(IRemoteShell shell, IReadOnlyList<ServerConfig> servers)
     {
         if (servers.Count == 0) return [];
-        var sb = new StringBuilder(Prologue);
+        var sb = new StringBuilder(Prologue + Functions);
         sb.Append("""
-            L=" $( (ss -ltnH 2>/dev/null || netstat -ltn 2>/dev/null) | awk '{print $4}' | sed 's/.*://' | tr '\n' ' ') "
+            L=" $(listeners | awk '{print $4}' | sed 's/.*://' | tr '\n' ' ') "
 
             """);
         for (var i = 0; i < servers.Count; i++)
@@ -122,8 +173,14 @@ public static partial class RemoteServers
             var s = servers[i];
             sb.Append($"echo '@@{i}'\n");
             if (s.Port is { } port) sb.Append($"case \"$L\" in *' {port} '*) echo port=1;; esac\n");
-            if (s.Kind != ServerKind.Actions) sb.Append($"{Systemctl(s)} show {Quote(Unit(s))} -p LoadState -p ActiveState -p ExecMainStatus 2>&1\n");
-            else if (s.Port is null)
+            if (s.Kind != ServerKind.Actions)
+                sb.Append($"{Systemctl(s)} show {Quote(Unit(s))} -p LoadState -p ActiveState -p SubState -p ExecMainStatus 2>&1\n");
+            if (s.Kind == ServerKind.Command)
+            {
+                sb.Append($"[ -n \"$(members \"$(group {Unit(s)})\")\" ] && echo alive=1\n");
+                if (s.Port is { } used) sb.Append($"case \"$L\" in *' {used} '*) describe {used} \"$(cd {Folder(s.Folder)} 2>/dev/null && pwd -P)\";; esac\n");
+            }
+            else if (s.Kind == ServerKind.Actions && s.Port is null)
                 sb.Append($"timeout -k 2 5 \"$SH\" -lc {Quote($"cd {Folder(s.Folder)} || exit 1\n{(s.Actions!.SudoStatus ? "LC_MESSAGES=C sudo -n " : "")}{s.Actions.Status}")} >/dev/null 2>&1 </dev/null; echo rc=$?\n");
         }
         var (_, text) = shell.Run(sb.ToString());
@@ -143,26 +200,49 @@ public static partial class RemoteServers
             return View(s.Port is not null ? listening ? ServerStatus.Running : ServerStatus.Stopped : v.GetValueOrDefault("rc") == "0" ? ServerStatus.Running : ServerStatus.Stopped);
         if (!v.TryGetValue("ActiveState", out var active)) return View(ServerStatus.Stopped, note: "확인 불가");
         if (s.Kind == ServerKind.Systemd && v.GetValueOrDefault("LoadState") == "not-found") return View(ServerStatus.Stopped, note: "서비스 없음");
+        if (s.Kind == ServerKind.Command && !(active is "active" or "activating" or "deactivating" && (v.GetValueOrDefault("SubState") != "exited" || v.ContainsKey("alive"))))
+        {
+            // DevTray가 띄운 작업은 끝났다. 같은 포트를 쓰는 프로세스가 있으면 그것을 보여준다.
+            var found = int.TryParse(v.GetValueOrDefault("pid"), out var pid)
+                ? new RemoteProcess(pid, v.GetValueOrDefault("started", ""), v.GetValueOrDefault("cmd", "").Trim(), v.GetValueOrDefault("cwd", ""), v.ContainsKey("here")) : null;
+            if (listening) return new(new(ServerStatus.Stopped), ports, null, found is { IsServer: true } ? "실행 중 (밖에서 켬)" : "포트 사용 중", found);
+            if (active == "active") return View(ServerStatus.Exited);
+        }
         return active switch
         {
             "active" or "activating" or "reloading" => View(ServerStatus.Running),
             "deactivating" => View(ServerStatus.Running, note: "중지하는 중"),
             "failed" => View(ServerStatus.Exited, int.TryParse(v.GetValueOrDefault("ExecMainStatus"), out var code) && code != 0 ? code : 1),
-            _ => View(ServerStatus.Stopped, note: s.Kind == ServerKind.Command && listening ? "포트 사용 중" : null),
+            _ => View(ServerStatus.Stopped),
         };
     }
 
     /// <summary>로그의 마지막 부분. 볼 로그가 등록되지 않았으면 null.</summary>
-    public static string? ReadLog(IRemoteShell shell, ServerConfig s)
+    public static string? ReadLog(IRemoteShell shell, ServerConfig s, ServerView? view = null)
     {
         var log = s.Actions?.Log ?? "";
         if (s.Kind == ServerKind.Actions && log == "") return null;
         var read = s.Kind switch
         {
-            ServerKind.Command => $"tail -n 300 \"$HOME/.cache/devtray/{s.Id}.log\" 2>/dev/null",
+            ServerKind.Command => CommandLog(s, view),
             ServerKind.Systemd => $"journalctl {(s.Sudo ? "" : "--user ")}-u {Quote(s.Command)} -n 300 --no-pager 2>&1",
             _ => $"cd {Folder(s.Folder)} || exit 1\nif [ -f {Folder(log)} ]; then tail -n 300 {Folder(log)} 2>&1; else timeout -k 2 5 \"$SH\" -lc {Quote(log)} 2>&1 | tail -n 300; fi",
         };
-        return ServerManager.StripAnsi(shell.Run(Prologue + "(\n" + read + "\n) | tail -c 100000").Output.Replace("\r", ""));
+        return ServerManager.StripAnsi(shell.Run(Prologue + Functions + "(\n" + read + "\n) | tail -c 100000").Output.Replace("\r", ""));
+    }
+
+    /// <summary>DevTray가 받은 출력에 더해, 서버가 따로 쓰는 로그 파일이 있으면 그 내용도 보여준다.</summary>
+    static string CommandLog(ServerConfig s, ServerView? view)
+    {
+        var own = $"tail -n 300 \"$HOME/.cache/devtray/{s.Id}.log\" 2>/dev/null\n";
+        const string file = "l=''; for p in $pids; do l=$(logof \"$p\") && break; done\n";
+        if (view?.Found is { } found)
+            return $"echo {Quote($"[DevTray 밖에서 켠 프로세스] PID {found.Pid} · {found.Folder}\n{found.CommandLine}")}\npids={found.Pid}\n{file}"
+                + "if [ -n \"$l\" ]; then echo \"[로그 파일] $l\"; tail -n 300 \"$l\"; else echo '로그 파일을 찾지 못했습니다. 재시작하면 DevTray가 직접 켜고 로그도 보여줍니다.'; fi";
+        if (view is { Running: false, Ports.Count: > 0 })
+            return own + $"echo '{s.Port} 포트를 다른 계정(root 등)이나 Docker가 쓰고 있어 어떤 프로세스인지 볼 수 없습니다. 이 서버라면 등록 방식을 동작별 명령이나 systemd 서비스로 바꿔 주세요.'";
+        return own + (s.Port is { } port ? $"pids=$(owner {port})\n" : "pids=''\n")
+            + $"m=$(members \"$(group {Unit(s)})\")\ncase \" $(echo $m) \" in *\" $pids \"*) ;; *) pids='';; esac\npids=\"$pids $m\"\n{file}"
+            + "[ -z \"$l\" ] || { echo \"[로그 파일] $l\"; tail -n 300 \"$l\"; }";
     }
 }

@@ -113,16 +113,24 @@ public sealed class HostViewModel(HostConfig config, Action<HostConfig> save) : 
     }
 
     /// <summary>연결을 유지하고 서버 상태를 읽는다. 자주 불러도 5초에 한 번만 실제로 읽는다.</summary>
+    /// <summary>읽는 도중에 다시 읽어 달라는 요청이 왔다. 끝나면 기다리지 않고 한 번 더 읽는다.</summary>
+    bool _again;
+
     public async Task<string?> PollAsync(IReadOnlyList<ServerConfig> servers, ServerConfig? log, bool force = false)
     {
         if (_state == LinkState.Connected && _link is { Connected: false }) { _retryAt = default; Set(LinkState.Failed, "연결이 끊겼습니다. 다시 접속합니다"); }
         if (_state == LinkState.Idle || _state == LinkState.Failed && DateTime.UtcNow >= _retryAt) await ConnectAsync();
+        if (force && _polling) _again = true;
         if (Shell is not { } shell || _polling || !force && DateTime.UtcNow - _polledAt < TimeSpan.FromSeconds(5)) return null;
         _polling = true;
         var generation = _generation;
         try
         {
-            var (views, text) = await Task.Run(() => (RemoteServers.Inspect(shell, servers), log is null ? null : RemoteServers.ReadLog(shell, log)));
+            var (views, text) = await Task.Run(() =>
+            {
+                var seen = RemoteServers.Inspect(shell, servers);
+                return (seen, log is null ? null : RemoteServers.ReadLog(shell, log, servers.Zip(seen).FirstOrDefault(p => p.First.Id == log.Id).Second));
+            });
             if (generation != _generation) return null;
             Views = servers.Zip(views).ToDictionary(p => p.First.Id, p => p.Second);
             return text;
@@ -135,7 +143,7 @@ public sealed class HostViewModel(HostConfig config, Action<HostConfig> save) : 
             return null;
         }
         catch (Exception) { return null; }
-        finally { _polling = false; _polledAt = DateTime.UtcNow; }
+        finally { _polling = false; _polledAt = _again ? default : DateTime.UtcNow; _again = false; }
     }
 }
 

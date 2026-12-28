@@ -27,8 +27,9 @@ dotnet run --project tests/DevTray.Tests           # 테스트
 - 서버는 `cmd`로 실행하고, 중지할 때는 자식까지 강제 종료합니다. DevTray를 끝낸 뒤에도 켜 둔 서버는 다음 실행 때 다시 연결됩니다.
 - 원격 리눅스 서버는 SSH.NET으로 접속합니다. 비밀번호는 `hosts.json`이 아니라 Windows 자격 증명 관리자(`DevTray/ssh/...`)에 저장하며, 저장을 끄면 메모리에만 둡니다. 처음 보는 서버는 지문을 확인받고, 지문이 바뀌면 접속하지 않습니다.
 - 원격의 `명령 하나`는 systemd 사용자 서비스(`devtray-<id>`)로 실행하고 로그는 원격의 `~/.cache/devtray`에 씁니다. 연결이 끊겨도 계속 돌게 하려면 linger가 켜져 있어야 합니다.
+- `명령 하나`로 켠 스크립트가 서버를 백그라운드로 띄우고 끝나도 계속 묶어 관리합니다. DevTray 밖에서 켠 원격 서버는 포트를 쓰는 프로세스의 폴더로 알아보고 로그 파일도 찾아 보여줍니다. 다른 계정(root, Docker)의 프로세스는 볼 수 없습니다.
 - sudo는 먼저 비밀번호 없이(`sudo -n`) 시도하고, 필요할 때만 표준 입력으로 비밀번호를 보냅니다.
-- 원격 스크립트 테스트는 Git Bash와 흉내 낸 `sudo`, `systemctl`로 실행합니다. 실제 SSH 접속은 테스트에 들어 있지 않습니다. `DevTray.Tests.exe only remote`로 일부만 돌릴 수 있습니다.
+- 원격 스크립트 테스트는 Git Bash와 흉내 낸 `sudo`, `systemctl`로 실행합니다. 실제 우분투에 SSH로 접속하는 시험은 GitHub Actions(`linux.yml`)에서 돌며, 통과해야 릴리스됩니다. `DevTray.Tests.exe only remote`로 일부만 돌릴 수 있습니다.
 - NVIDIA는 NVML로, Intel과 AMD는 Windows 성능 카운터로 읽습니다. Intel과 AMD는 온도와 전력을 표시하지 않으며, 내장 GPU는 공유 메모리를 보여줍니다. 프로세스별 VRAM은 Windows 성능 카운터 값이라 합계가 전체 사용량과 조금 다를 수 있습니다.
 - VRAM 알림을 끄고 GPU 탭을 보지 않으면 GPU 상태를 읽지 않습니다.
 - 서버에 포트를 등록해 두면 DevTray 밖에서 켠 서버도 `실행 중 (밖에서 켬)`으로 표시합니다. 그 포트를 쓰는 프로세스의 현재 폴더나 명령줄이 등록한 폴더와 맞는지로 판단합니다.

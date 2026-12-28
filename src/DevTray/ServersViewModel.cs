@@ -26,7 +26,10 @@ public sealed class ServerRow(ServerConfig config) : Observable
     public bool IsAsking => _asking is not null;
     public bool AskPassword { get; private set; }
     public string AskTitle { get; private set; } = "";
-    public string AskCommand => _asking is { } a ? RemoteServers.Preview(config, a) : "";
+    /// <summary>DevTray가 켜지 않은 원격 프로세스.</summary>
+    public RemoteProcess? Found => _view.Found;
+    public bool RemotePortTaken => Remote && config.Kind == ServerKind.Command && !Running && _view.Ports.Count > 0;
+    public string AskCommand => _asking == ServerAction.Stop && _view.Found is { } p ? $"PID {p.Pid} · {p.Folder}\n{p.CommandLine}" : _asking is { } a ? RemoteServers.Preview(config, a) : "";
     public string AskConfirm => _asking switch { ServerAction.Start => "시작 확인", ServerAction.Stop => "중지 확인", _ => "재시작 확인" };
     /// <summary>sudo 비밀번호를 받은 뒤 이어서 실행할 단계.</summary>
     public int AskStep { get; private set; }
@@ -53,7 +56,7 @@ public sealed class ServerRow(ServerConfig config) : Observable
         _ => "중지됨",
     });
     public string PortText => _view.Ports.Count > 0 ? string.Join(" ", _view.Ports.Take(3).Select(p => $":{p}")) : config.Port is { } p ? $":{p}" : "";
-    public string StatusDetail => _view.External is { } e ? $"{e.Listener.Name} (PID {e.Listener.Pid})\n{e.Listener.CommandLine}" : Status;
+    public string StatusDetail => _view.Found is { } f ? $"PID {f.Pid} · {f.Folder}\n{f.CommandLine}" : _view.External is { } e ? $"{e.Listener.Name} (PID {e.Listener.Pid})\n{e.Listener.CommandLine}" : Status;
     public string? LogNote => External ? "DevTray 밖에서 켠 서버라 로그를 볼 수 없습니다. 재시작하면 DevTray가 직접 켜고 로그도 보여줍니다."
         : PortTaken ? $"{Config.Port} 포트를 다른 프로그램이 쓰고 있습니다: {_view.External!.Listener.Name} (PID {_view.External.Listener.Pid})" : null;
     public string StartLabel => $"{Name} 시작";
@@ -308,7 +311,7 @@ public sealed class ServersViewModel : Observable
         if (_selected is not null) _selected.Selected = false;
         _selected = row;
         if (row is not null) row.Selected = true;
-        Log = row is null ? "" : row.Remote ? _outputs.GetValueOrDefault(row.Config.Id, "") : row.LogNote ?? _manager.ReadLog(row.Config);
+        Log = row is null ? "" : row.Remote ? _outputs.GetValueOrDefault(row.Config.Id, "로그를 불러오는 중…") : row.LogNote ?? _manager.ReadLog(row.Config);
         if (row is { Remote: true }) _ = PollAsync(row.Config.Host!, true);
         Raise(nameof(LogTitle));
         Raise(nameof(HasSelection));
@@ -356,6 +359,12 @@ public sealed class ServersViewModel : Observable
             return;
         }
         if (c.Host is not null && _hosts[c.Host] is { Shell: null } off) Message = $"{off.Config.Name}에 연결되어 있지 않습니다";
+        else if (action == ServerAction.Start && row.RemotePortTaken)
+        {
+            SelectRow(row);
+            if (row.Found is not null) row.Ask(ServerAction.Stop, $"{c.Port} 포트를 다른 폴더에서 켠 프로세스가 쓰고 있습니다. 끄면 다시 시작할 수 있습니다", false);
+            else Message = $"{row.Name}: {c.Port} 포트를 다른 계정(root 등)이나 Docker가 쓰고 있어 여기서는 끌 수 없습니다";
+        }
         else if (c.Host is not null && RemoteServers.NeedsSudo(c, action)) row.Ask(action, $"{_hosts[c.Host].Config.Name}에서 관리자 권한으로 실행합니다", false);
         else await RunAsync(row, action, null, 0);
     }
@@ -382,7 +391,8 @@ public sealed class ServersViewModel : Observable
         try
         {
             var shell = host?.Shell;
-            var result = await Task.Run(() => shell is null ? _manager.Run(c, action) : RemoteServers.Run(shell, c, action, sudo, step));
+            var found = row.Found;
+            var result = await Task.Run(() => shell is null ? _manager.Run(c, action) : RemoteServers.Run(shell, c, action, sudo, step, found));
             if (result.Sudo == SudoState.NeedsPassword && host!.SudoPassword is { } login)
                 result = await Task.Run(() => RemoteServers.Run(shell!, c, action, login, result.Step));
             if (c.Host is not null) _outputs[c.Id] = Log = result.Output;

@@ -28,12 +28,17 @@ public sealed record ServerState(ServerStatus Status, int Pid = 0, long Created 
 /// <param name="Root">중지할 때 종료할 최상위 프로세스.</param>
 public sealed record ExternalServer(PortEntry Listener, bool IsServer, ProcessDetails? Root, string RootName);
 
+/// <summary>원격 서버의 포트를 쓰는, DevTray가 켜지 않은 프로세스.</summary>
+/// <param name="Started">PID가 다른 프로세스에 다시 쓰였는지 확인하는 시작 시각.</param>
+/// <param name="IsServer">등록한 폴더에서 실행된 프로세스라 이 서버로 볼 수 있는지.</param>
+public sealed record RemoteProcess(int Pid, string Started, string CommandLine, string Folder, bool IsServer);
+
 /// <param name="Ports">서버가 실제로 연 포트.</param>
 /// <param name="Note">정해진 상태 이름 대신 보여줄 말.</param>
-public sealed record ServerView(ServerState State, IReadOnlyList<int> Ports, ExternalServer? External, string? Note = null)
+public sealed record ServerView(ServerState State, IReadOnlyList<int> Ports, ExternalServer? External, string? Note = null, RemoteProcess? Found = null)
 {
     public bool Owned => State.Status == ServerStatus.Running;
-    public bool Running => Owned || External is { IsServer: true };
+    public bool Running => Owned || External is { IsServer: true } || Found is { IsServer: true };
 }
 
 /// <summary>
