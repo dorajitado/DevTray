@@ -9,7 +9,13 @@ static class LinuxTests
         void Test(string name, Action body)
         {
             try { body(); Console.WriteLine($"PASS linux: {name}"); }
-            catch (Exception e) { failed++; Console.WriteLine($"FAIL linux: {name}: {e.Message}"); }
+            catch (Exception e)
+            {
+                failed++;
+                Console.WriteLine($"FAIL linux: {name}: {e.Message}");
+                // GitHub 실행 화면에 바로 보이는 주석으로도 남긴다.
+                Console.WriteLine($"::error title={name}::{e.Message.Replace("%", "%25").Replace("\r", "").Replace("\n", "%0A")}");
+            }
         }
         void True(bool ok, object? detail) { if (!ok) throw new Exception($"{detail}"); }
         var host = new HostConfig("ci", "ci", "127.0.0.1", 22, user, false, false);
