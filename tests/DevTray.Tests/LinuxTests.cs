@@ -12,9 +12,11 @@ static class LinuxTests
             catch (Exception e)
             {
                 failed++;
-                Console.WriteLine($"FAIL linux: {name}: {e.Message}");
+                var where = string.Join(" < ", (e.StackTrace ?? "").Split('\n').Select(l => l.Split(":line ")).Where(l => l.Length > 1).Select(l => l[1].Trim()));
+                var text = $"{e.GetType().Name} (line {where}): {e.Message}";
+                Console.WriteLine($"FAIL linux: {name}: {text}");
                 // GitHub 실행 화면에 바로 보이는 주석으로도 남긴다.
-                Console.WriteLine($"::error title={name}::{e.Message.Replace("%", "%25").Replace("\r", "").Replace("\n", "%0A")}");
+                Console.WriteLine($"::error title={name.Replace(",", " /")}::{text.Replace("%", "%25").Replace("\r", "").Replace("\n", "%0A")}");
             }
         }
         void True(bool ok, object? detail) { if (!ok) throw new Exception($"{detail}"); }
