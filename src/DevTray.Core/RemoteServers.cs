@@ -19,7 +19,8 @@ public static partial class RemoteServers
 {
     const int ActionSeconds = 100;
     const string Prologue = """
-        export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+        # /etc/environment나 su 때문에 다른 계정의 값이 들어와 있으면 systemctl --user가 거부된다.
+        [ -n "$XDG_RUNTIME_DIR" ] && [ -O "$XDG_RUNTIME_DIR" ] || { export XDG_RUNTIME_DIR="/run/user/$(id -u)"; unset DBUS_SESSION_BUS_ADDRESS; }
         SH=$(command -v bash || command -v sh)
 
         """;

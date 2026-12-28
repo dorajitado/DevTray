@@ -58,8 +58,9 @@ public sealed class RemoteHost : IRemoteLink
 
     public (int Code, string Output) Run(string script, string? input = null, int timeoutSeconds = 30)
     {
-        // 솔루션 로그에는 EUC-KR이 섞이기도 한다. 결과를 Latin1(바이트 그대로)로 받아 줄마다 풀어 읽는다.
-        using var c = _client.CreateCommand("sh -c " + RemoteServers.Quote(input is null ? "exec </dev/null\n" + script : script), Encoding.Latin1);
+        // 솔루션 로그에는 EUC-KR이 섞이기도 한다. Latin1(바이트 그대로)로 주고받고 줄마다 풀어 읽는다.
+        var command = "sh -c " + RemoteServers.Quote(input is null ? "exec </dev/null\n" + script : script);
+        using var c = _client.CreateCommand(Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(command)), Encoding.Latin1);
         c.CommandTimeout = TimeSpan.FromSeconds(timeoutSeconds);
         var running = c.BeginExecute();
         if (input is not null)
