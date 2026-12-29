@@ -275,6 +275,7 @@ Test("server: local script actions", () =>
     finally { Directory.Delete(dir, true); }
 });
 RemoteTests.Run(Test);
+StorageTests.Run(Test);
 Test("process label finds script", () =>
 {
     string? S(string line) => ProcessLabel.Script(ProcessLabel.Split(line));

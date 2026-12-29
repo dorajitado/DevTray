@@ -4,7 +4,7 @@
   <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width="150" /><ColumnDefinition /></Grid.ColumnDefinitions>
     <ListBox x:Name="Nav" Margin="8" BorderThickness="0" Background="Transparent" SelectionChanged="OnNav" AutomationProperties.Name="메뉴">
-      <ListBoxItem Content="서버" /><ListBoxItem Content="포트" /><ListBoxItem Content="GPU" /><ListBoxItem Content="환경 변수" /><ListBoxItem Content="백업" /><ListBoxItem Content="설정" />
+      <ListBoxItem Content="서버" /><ListBoxItem Content="포트" /><ListBoxItem Content="GPU" /><ListBoxItem Content="용량" /><ListBoxItem Content="환경 변수" /><ListBoxItem Content="백업" /><ListBoxItem Content="설정" />
     </ListBox>
     <Border Grid.Column="1" BorderThickness="1,0,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" Padding="20,16">
       <Grid>
@@ -374,6 +374,60 @@
               </StackPanel>
             </ScrollViewer>
           </DockPanel>
+        </DockPanel>
+
+        <DockPanel x:Name="StoragePage" Visibility="Collapsed">
+          <DockPanel DockPanel.Dock="Top" Style="{StaticResource Header}">
+            <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="{Binding ScanText}" Command="{Binding Scan}" />
+            <TextBlock Style="{StaticResource H}" Text="용량" />
+            <TextBlock Style="{StaticResource Sub}" Text="{Binding Summary}" Margin="10,3,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+          </DockPanel>
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+            <TextBlock Style="{StaticResource Sub}" Text="{Binding Drives}" />
+          </DockPanel>
+          <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" MinHeight="32">
+            <Button DockPanel.Dock="Right" Style="{StaticResource Danger}" Content="정리 확인" Command="{Binding Clean}" Visibility="{Binding Asking, Converter={StaticResource Vis}}" />
+            <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="취소" Command="{Binding Cancel}" Visibility="{Binding Asking, Converter={StaticResource Vis}}" />
+            <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="선택 항목 정리" Command="{Binding Ask}" Visibility="{Binding CanAsk, Converter={StaticResource Vis}}" />
+            <TextBlock Text="{Binding SelectionText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+          </DockPanel>
+          <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <Button DockPanel.Dock="Right" Style="{StaticResource Small}" Content="휴지통 열기" Command="{Binding OpenBin}" />
+            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Sub}" Text="{Binding Bin}" Margin="12,0,4,0" VerticalAlignment="Center" />
+            <TextBlock Style="{StaticResource Sub}" Text="{Binding Message}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+          </DockPanel>
+          <ScrollViewer Style="{StaticResource List}">
+            <ItemsControl ItemsSource="{Binding Rows}" Focusable="False" IsEnabled="{Binding Idle}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Style="{StaticResource Row}">
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="32" /><ColumnDefinition /><ColumnDefinition Width="150" /><ColumnDefinition Width="80" /><ColumnDefinition Width="72" /><ColumnDefinition Width="36" /></Grid.ColumnDefinitions>
+                      <CheckBox IsChecked="{Binding On}" MinWidth="0" VerticalAlignment="Center" AutomationProperties.Name="{Binding Title}" />
+                      <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0" ToolTip="{Binding Detail}">
+                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Style="{StaticResource Sub}" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <TextBlock FontSize="12" Text="{Binding Age}">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                              <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                              <Style.Triggers><DataTrigger Binding="{Binding Old}" Value="True"><Setter Property="Foreground" Value="{DynamicResource SystemFillColorCautionBrush}" /></DataTrigger></Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource Sub}" Text="{Binding Hint}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Hint}" />
+                      </StackPanel>
+                      <ProgressBar Grid.Column="3" Value="{Binding Percent, Mode=OneWay}" Maximum="100" Height="4" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="4" Text="{Binding Size}" TextAlignment="Right" FontWeight="SemiBold" VerticalAlignment="Center" />
+                      <Button Grid.Column="5" Style="{StaticResource Icon}" Content="&#xE838;" ToolTip="폴더 열기" AutomationProperties.Name="{Binding OpenLabel}" Visibility="{Binding CanOpen, Converter={StaticResource Vis}}" Command="{Binding DataContext.OpenFolder, ElementName=StoragePage}" CommandParameter="{Binding}" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
         </DockPanel>
 
         <Grid x:Name="EnvPage" Visibility="Collapsed">

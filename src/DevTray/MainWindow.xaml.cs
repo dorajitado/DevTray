@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     public bool Exiting { get; set; }
     public event Action? HiddenToTray;
 
+    readonly StorageViewModel _storage = new();
     /// <summary>코드에서 체크 상태를 맞추는 동안에는 저장하지 않는다.</summary>
     bool _optionsReady;
 
@@ -30,6 +31,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         (_settings, _servers, _ports, _gpu, _backups) = (settings, servers, ports, gpu, backups);
         GpuPage.DataContext = gpu;
+        StoragePage.DataContext = _storage;
         gpu.HistoryChanged += DrawChart;
         ServersPage.DataContext = servers;
         PortsPage.DataContext = ports;
@@ -48,6 +50,7 @@ public partial class MainWindow : Window
 
         // 창을 띄우기 전에도 단축키를 받을 수 있도록 핸들을 미리 만든다.
         _handle = new WindowInteropHelper(this).EnsureHandle();
+        _storage.Owner = _handle;
         HwndSource.FromHwnd(_handle)!.AddHook(OnMessage);
         if (settings.Hotkey && !SetHotkey(true)) SettingsMessage.Text = "Ctrl+Alt+P를 다른 프로그램이 쓰고 있어 등록하지 못했습니다";
     }
@@ -124,9 +127,10 @@ public partial class MainWindow : Window
 
     void OnNav(object sender, SelectionChangedEventArgs e)
     {
-        UIElement[] pages = [ServersPage, PortsPage, GpuPage, EnvPage, BackupsPage, SettingsPage];
+        UIElement[] pages = [ServersPage, PortsPage, GpuPage, StoragePage, EnvPage, BackupsPage, SettingsPage];
         for (var i = 0; i < pages.Length; i++) pages[i].Visibility = i == Nav.SelectedIndex ? Visibility.Visible : Visibility.Collapsed;
         if (BackupsPage.Visibility == Visibility.Visible) { _backups.Message = ""; _backups.Reload(); }
+        if (StoragePage.Visibility == Visibility.Visible) _ = _storage.ShownAsync();
         UpdateTimer();
     }
 
